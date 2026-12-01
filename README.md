@@ -1,5 +1,5 @@
 # StockHale - Product Management System
-
+ 
 An inventory management system with offline workspaces, Neon-compatible PostgreSQL storage, and Better Auth email/password sessions. The Vercel application does not write database files to its local filesystem.
 
 Production domain: **https://stockhale.app**. See the [external hosting and Better Auth checklist](docs/PRODUCTION-DOMAIN.md) before switching traffic.
