@@ -1,6 +1,6 @@
 import { backupChecksum, validateRecoveryBackup, type RecoveryBackup } from "./recovery";
 import { validateStore } from "./operation-validation";
-import { validateBanks } from "./bank-vouchers";
+import { bankStatement, validateBanks } from "./bank-vouchers";
 import { accountPath, chartAccounts, validateAccounts } from "./accounts";
 import { validateJournals } from "./journals";
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
@@ -8,11 +8,11 @@ import { verifyPassword } from "better-auth/crypto";
 import { isIP } from "node:net";
 import { getAuth, passwordResetDeliveryConfigured } from "./auth";
 import { query, transaction } from "./database";
-import { balance, contactBalance, emptyStore, financialRows, normalizeStore, profit, round, total, type Store } from "./model";
+import { assignReturnNumbers, balance, contactBalance, emptyStore, financialRows, normalizeStore, profit, round, subtotal, total, type Store, type Trade } from "./model";
 import { modules, verifyChange, prepareSyncChange, applyStoreDelta, createStoreDelta, type Member, type StoreDelta } from "./workspace";
 import { reopenDay } from "./operations";
 import { filterTrades, matchesQuery } from "./record-selectors";
-import { createReportData } from "./reports";
+import { createReportData, paginateReportData, reportPrintSummary, sortReportData } from "./reports";
 export { db } from "./database";
 type Row = Record<string, any>;
 const row = async (sql: string, ...args: unknown[]) =>
@@ -177,9 +177,10 @@ async function event(
   records: string,
   id: string = randomUUID(),
   occurredAt = new Date().toISOString(),
+  location = "Unavailable",
 ) {
   await query(
-    'INSERT INTO events(id,workspace,actor,module,action,records,"occurredAt","receivedAt") VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
+    'INSERT INTO events(id,workspace,actor,module,action,records,"occurredAt","receivedAt",location) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',
     [
       id,
       w.id,
@@ -189,6 +190,7 @@ async function event(
       records,
       occurredAt,
       new Date().toISOString(),
+      typeof location === "string" && location.length <= 120 ? location : "Unavailable",
     ],
   );
 }
@@ -225,7 +227,7 @@ export async function workspaceDetails(user: Row) {
     if (m.role !== "owner") return { members: [], audit: [] };
     const [members, audit] = await Promise.all([
       all('SELECT users.id,users.name,users.email,members.modules FROM users JOIN members ON members."user"=users.id WHERE members.workspace=$1', w.id),
-      all('SELECT id,actor,module,action,records,"occurredAt","receivedAt","emailStatus" FROM events WHERE workspace=$1 ORDER BY "receivedAt" DESC LIMIT 300', w.id),
+      all('SELECT id,actor,module,action,records,"occurredAt","receivedAt","emailStatus",location FROM events WHERE workspace=$1 ORDER BY "receivedAt" DESC LIMIT 300', w.id),
     ]);
     return {
       members: members.map((item): Member => ({ id: item.id, name: item.name, email: item.email, role: w.owner === item.id ? "owner" : "member", modules: JSON.parse(item.modules) })),
@@ -258,7 +260,23 @@ const COLLECTION_SEARCH: Record<string, string[]> = {
   accounts: ["id", "name", "code", "type", "description"],
   financialAccounts: ["id", "name", "type", "accountNumber", "description"],
 };
-export async function workspaceCollection(user: Row, options: { collection: string; module?: string; actor?: string; moduleFilter?: string; query?: string; secondaryQuery?: string; productId?: string; productIds?: string[]; productRole?: string; contactId?: string; postedOnly?: boolean; noContactOnly?: boolean; unpaidOnly?: boolean; tradeId?: string; forwardableOnly?: boolean; week?: string; accountId?: string; bankOnly?: boolean; from?: string; to?: string; secondaryFrom?: string; secondaryTo?: string; category?: string; status?: string; paymentMethod?: string; page?: number; pageSize?: number }) {
+const COLLECTION_SORT_FIELDS: Record<string, Record<string, string>> = {
+  products: { name: "record->>'name'", sku: "record->>'sku'", category: "record->>'category'", price: "(record->>'price')::numeric", cost: "(record->>'cost')::numeric", currentStock: "COALESCE(stock.qty,0)", low: "(record->>'low')::numeric" },
+  customers: { name: "record->>'name'", company: "record->>'company'", phone: "record->>'phone'" },
+  suppliers: { name: "record->>'name'", company: "record->>'company'", phone: "record->>'phone'" },
+  invoices: { date: "record->>'date'", number: "record->>'number'", paid: "(record->>'paid')::numeric", status: "record->>'status'", createdByName: "record->>'createdByName'", contactName: "record->>'contactId'", lineQty: "record->'lines'", linePrice: "record->'lines'", lineProduct: "record->'lines'", lineAttributes: "record->'lines'", lineUnit: "record->'lines'", lineDiscount: "record->'lines'", lineTotal: "record->'lines'" },
+  purchases: { date: "record->>'date'", number: "record->>'number'", paid: "(record->>'paid')::numeric", status: "record->>'status'", createdByName: "record->>'createdByName'", contactName: "record->>'contactId'", lineQty: "record->'lines'", linePrice: "record->'lines'", lineProduct: "record->'lines'", lineUnit: "record->'lines'" },
+  returns: { returnNumber: "COALESCE((r.record->>'createdAt')::numeric,0)", date: "r.record->>'date'", kind: "r.record->>'kind'", reason: "r.record->>'reason'", qty: "(r.record->>'qty')::numeric", amount: "(r.record->>'amount')::numeric", tradeNumber: "(SELECT t.record->>'number' FROM workspace_records t WHERE t.workspace=r.workspace AND t.collection IN ('invoices','purchases') AND t.record->>'id'=r.record->>'tradeId')", productId: "(SELECT p.record->>'name' FROM workspace_records p WHERE p.workspace=r.workspace AND p.collection='products' AND p.record->>'id'=r.record->>'productId')", unit: "(SELECT p.record->>'unit' FROM workspace_records p WHERE p.workspace=r.workspace AND p.collection='products' AND p.record->>'id'=r.record->>'productId')", unitPrice: "(SELECT (line->>'price')::numeric FROM workspace_records t CROSS JOIN LATERAL json_array_elements(t.record->'lines') line WHERE t.workspace=r.workspace AND t.collection IN ('invoices','purchases') AND t.record->>'id'=r.record->>'tradeId' AND line->>'productId'=r.record->>'productId' LIMIT 1)" },
+  movements: { date: "record->>'date'", type: "record->>'type'", reference: "record->>'reference'", qty: "(record->>'qty')::numeric", reason: "record->>'reason'" },
+  payments: { date: "record->>'date'", amount: "(record->>'amount')::numeric", kind: "record->>'kind'", method: "record->>'method'", chequeStatus: "record->>'chequeStatus'" },
+  expenses: { date: "record->>'date'", amount: "(record->>'amount')::numeric", category: "record->>'category'", method: "record->>'method'", head: "record->>'head'" },
+  financialAccounts: { name: "record->>'name'", type: "record->>'type'", openingDate: "record->>'openingDate'" },
+  bankVouchers: { date: "record->>'date'", number: "record->>'number'", kind: "record->>'kind'", accountName: "(SELECT a.record->>'name' FROM workspace_records a WHERE a.workspace=workspace_records.workspace AND a.collection='financialAccounts' AND a.record->>'id'=workspace_records.record->>'accountId')", counterName: "(SELECT a.record->>'name' FROM workspace_records a WHERE a.workspace=workspace_records.workspace AND a.collection='financialAccounts' AND a.record->>'id'=COALESCE(workspace_records.record->>'toAccountId',workspace_records.record->>'counterAccountId'))", reference: "record->>'reference'", amount: "(record->>'amount')::numeric", status: "record->>'status'" },
+  paymentHistory: { date: "history.date", contact: "history.contact", reference: "history.reference", kind: "history.kind", amount: "history.amount", method: "history.method", cashAfter: "(history.balanceafter->>'cash')::numeric", bankAfter: "(history.balanceafter->>'bank')::numeric", head: "history.head", cheque: "history.cheque" },
+  financialTransactions: { date: "date", head: "head", reference: "reference", type: "type", displayAmount: "amount", method: "method", debit: "debit", credit: "credit", bank: "bank", cash: "cash" },
+};
+
+export async function workspaceCollection(user: Row, options: { collection: string; module?: string; actor?: string; moduleFilter?: string; query?: string; secondaryQuery?: string; productId?: string; productIds?: string[]; productRole?: string; contactId?: string; postedOnly?: boolean; noContactOnly?: boolean; unpaidOnly?: boolean; tradeId?: string; forwardableOnly?: boolean; week?: string; accountId?: string; bankOnly?: boolean; from?: string; to?: string; secondaryFrom?: string; secondaryTo?: string; category?: string; status?: string; paymentMethod?: string; snapshotDate?: string; sortBy?: string; sortDirection?: "asc" | "desc"; page?: number; pageSize?: number }) {
   if (!COLLECTIONS.has(options.collection)) throw Object.assign(new Error("Invalid collection."), { status: 400 });
   return transaction(async () => {
     await query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
@@ -300,6 +318,36 @@ export async function workspaceCollection(user: Row, options: { collection: stri
     const page = Math.max(1, Math.floor(options.page || 1));
     const offset = (page - 1) * pageSize;
     const where = conditions.join(" AND ");
+    if (options.collection === "financialAccounts" && /^\d{4}-\d{2}-\d{2}$/.test(options.snapshotDate || "")) {
+      const store = await loadWorkspaceStore(w);
+      const search = (options.query || "").trim();
+      const chart = chartAccounts(store);
+      const accounts = (store.financialAccounts || [])
+        .filter(account => !search || matchesQuery(search, account.name, account.type, account.accountNumber))
+        .map(account => {
+          const statement = bankStatement(store, account, "", options.snapshotDate);
+          const ledger = chart.find(item => item.id === account.ledgerAccountId);
+          return {
+            ...account,
+            displayOpeningDate: ledger?.openingDate || "",
+            snapshotOpening: statement.opening,
+            snapshotReceipts: statement.receipts,
+            snapshotPayments: statement.payments,
+            snapshotClosing: statement.closing,
+            snapshotStatus: account.active === false ? "Inactive" : account.ledgerAccountId ? "Linked" : "No ledger link",
+          };
+        });
+      const sortKey = options.sortBy && ["name", "type", "displayOpeningDate", "snapshotOpening", "snapshotReceipts", "snapshotPayments", "snapshotClosing", "snapshotStatus"].includes(options.sortBy) ? options.sortBy : "";
+      const sorted = accounts.slice().sort((a, b) => {
+        if (sortKey) {
+          const left = a[sortKey as keyof typeof a], right = b[sortKey as keyof typeof b];
+          const compared = typeof left === "number" && typeof right === "number" ? left - right : String(left ?? "").localeCompare(String(right ?? ""), undefined, { numeric: true, sensitivity: "base" });
+          if (compared) return options.sortDirection === "desc" ? -compared : compared;
+        }
+        return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+      });
+      return { records: sorted.slice(offset, offset + pageSize), count: sorted.length, page, pageSize };
+    }
     if (options.collection === "products") {
       const status = options.status?.toLowerCase();
       const quantity = "COALESCE(stock.qty,0)";
@@ -327,8 +375,11 @@ export async function workspaceCollection(user: Row, options: { collection: stri
         SUM(${quantity}) AS stock_units,
         COUNT(*) FILTER (WHERE ${quantity}>0 AND ${quantity}<=${threshold})::int AS low_stock
         ${source}`, ...args);
+      const sortExpression = options.sortBy === "currentStock" ? quantity : COLLECTION_SORT_FIELDS.products[options.sortBy || ""];
+      const sortDirection = options.sortDirection === "desc" ? "DESC" : "ASC";
+      const productOrder = sortExpression ? `${sortExpression} ${sortDirection} NULLS LAST, ordinal, record_id` : "ordinal, record_id";
       const records = await all(`SELECT record, ${quantity} AS qty ${source}
-        ORDER BY ordinal, record_id LIMIT $${args.length + 1} OFFSET $${args.length + 2}`, ...args, pageSize, offset);
+        ORDER BY ${productOrder} LIMIT $${args.length + 1} OFFSET $${args.length + 2}`, ...args, pageSize, offset);
       const lowStock = Number(aggregate?.low_stock || 0);
       return {
         records: records.map(item => ({ ...item.record, currentStock: Number(item.qty) })),
@@ -381,7 +432,16 @@ export async function workspaceCollection(user: Row, options: { collection: stri
     }
     if (options.collection === "financialTransactions") {
       const store = await loadWorkspaceStore(w);
-      const transactions = financialRows(store).filter(item => (!options.from || item.date >= options.from) && (!options.to || item.date <= options.to) && (!options.secondaryFrom || item.date >= options.secondaryFrom) && (!options.secondaryTo || item.date <= options.secondaryTo) && (!options.accountId || item.financialAccountId === options.accountId) && (!options.bankOnly || (!!item.financialAccountId && item.bank !== 0)) && matchesQuery(options.query || "", item.head, item.reference, item.type, item.contactId, item.method, item.bank)).sort((a, b) => b.date.localeCompare(a.date));
+      const transactions = financialRows(store).filter(item => (!options.from || item.date >= options.from) && (!options.to || item.date <= options.to) && (!options.secondaryFrom || item.date >= options.secondaryFrom) && (!options.secondaryTo || item.date <= options.secondaryTo) && (!options.accountId || item.financialAccountId === options.accountId) && (!options.bankOnly || (!!item.financialAccountId && item.bank !== 0)) && matchesQuery(options.query || "", item.head, item.reference, item.type, item.contactId, item.method, item.bank)).sort((a, b) => {
+        const key = options.sortBy && COLLECTION_SORT_FIELDS.financialTransactions[options.sortBy] ? options.sortBy : "";
+        if (key) {
+          const left = key === "displayAmount" ? (options.bankOnly ? Math.abs(a.bank) : a.amount) : a[key as keyof typeof a];
+          const right = key === "displayAmount" ? (options.bankOnly ? Math.abs(b.bank) : b.amount) : b[key as keyof typeof b];
+          const compared = typeof left === "number" && typeof right === "number" ? left - right : String(left ?? "").localeCompare(String(right ?? ""), undefined, { numeric: true, sensitivity: "base" });
+          if (compared) return options.sortDirection === "desc" ? -compared : compared;
+        }
+        return b.date.localeCompare(a.date);
+      });
       const weekStart = (date: string) => { const day = new Date(`${date}T00:00:00Z`); day.setUTCDate(day.getUTCDate() - (day.getUTCDay() + 6) % 7); return day.toISOString().slice(0, 10); };
       const weeks = [...new Set(transactions.map(item => weekStart(item.date)))].sort().reverse();
       const activeWeek = options.week && weeks.includes(options.week) ? options.week : weeks[0] || "";
@@ -448,7 +508,7 @@ export async function workspaceCollection(user: Row, options: { collection: stri
       if (term) { args.push(term); conditions.push(`(actor ILIKE '%' || $${args.length} || '%' OR module ILIKE '%' || $${args.length} || '%' OR action ILIKE '%' || $${args.length} || '%' OR records ILIKE '%' || $${args.length} || '%')`); }
       const where = conditions.join(" AND ");
       const activityCount = Number((await row(`SELECT COUNT(*)::int AS count FROM events WHERE ${where}`, ...args))?.count || 0);
-      const records = await all(`SELECT id,actor,module,action,records,"occurredAt","receivedAt","emailStatus" FROM events WHERE ${where} ORDER BY "receivedAt" DESC,id DESC LIMIT $${args.length + 1} OFFSET $${args.length + 2}`, ...args, pageSize, offset);
+      const records = await all(`SELECT id,actor,module,action,records,"occurredAt","receivedAt","emailStatus",location FROM events WHERE ${where} ORDER BY "receivedAt" DESC,id DESC LIMIT $${args.length + 1} OFFSET $${args.length + 2}`, ...args, pageSize, offset);
       const [actors, modules] = await Promise.all([
         all('SELECT DISTINCT actor FROM events WHERE workspace=$1 ORDER BY actor', w.id),
         all('SELECT DISTINCT module FROM events WHERE workspace=$1 ORDER BY module', w.id),
@@ -506,7 +566,22 @@ export async function workspaceCollection(user: Row, options: { collection: stri
       const returnedByProduct = options.tradeId
         ? Object.fromEntries((await all(`SELECT record->>'productId' AS product_id,COALESCE(SUM((record->>'qty')::numeric),0) AS qty FROM workspace_records WHERE workspace=$1 AND collection='returns' AND record->>'tradeId'=$2 GROUP BY record->>'productId'`, w.id, options.tradeId)).map(item => [item.product_id, Number(item.qty || 0)]))
         : {};
-      const records = await all(`SELECT r.record FROM workspace_records r WHERE ${returnWhere} ORDER BY r.ordinal DESC LIMIT $${returnArgs.length + 1} OFFSET $${returnArgs.length + 2}`, ...returnArgs, pageSize, offset);
+      if (options.sortBy === "returnNumber") {
+        const [matchingReturns, allReturns] = await Promise.all([
+          all(`SELECT r.record FROM workspace_records r WHERE ${returnWhere}`, ...returnArgs),
+          all("SELECT record FROM workspace_records WHERE workspace=$1 AND collection='returns'", w.id),
+        ]);
+        const numbers = new Map(assignReturnNumbers(allReturns.map(item => item.record)).map(item => [item.id, item.number || ""]));
+        const sortedReturns = matchingReturns.map(item => item.record).sort((a, b) => {
+          const compared = (numbers.get(a.id) || "").localeCompare(numbers.get(b.id) || "", undefined, { numeric: true, sensitivity: "base" });
+          if (compared) return options.sortDirection === "desc" ? -compared : compared;
+          return a.date.localeCompare(b.date) || a.id.localeCompare(b.id);
+        });
+        return { records: sortedReturns.slice(offset, offset + pageSize), count: returnCount, page, pageSize, meta: { returnedByProduct } };
+      }
+      const returnSort = COLLECTION_SORT_FIELDS.returns[options.sortBy || ""];
+      const returnOrder = returnSort ? `${returnSort} ${options.sortDirection === "desc" ? "DESC" : "ASC"} NULLS LAST,${options.sortBy === "returnNumber" ? "r.record->>'date' ASC,r.record->>'id' ASC" : "r.ordinal DESC"}` : "r.ordinal DESC";
+      const records = await all(`SELECT r.record FROM workspace_records r WHERE ${returnWhere} ORDER BY ${returnOrder} LIMIT $${returnArgs.length + 1} OFFSET $${returnArgs.length + 2}`, ...returnArgs, pageSize, offset);
       return { records: records.map(item => item.record), count: returnCount, page, pageSize, meta: { returnedByProduct } };
     }
     if (options.collection === "chequeRegister") {
@@ -540,7 +615,9 @@ export async function workspaceCollection(user: Row, options: { collection: stri
       if (term) { voucherArgs.push(`%${term}%`); conditions.push(`concat_ws(' ',record->>'id',record->>'number',record->>'reference',record->>'notes',record->>'kind',record->>'status') ILIKE $${voucherArgs.length}`); }
       const voucherWhere = conditions.join(" AND ");
       const voucherCount = Number((await row(`SELECT COUNT(*)::int AS count FROM workspace_records WHERE ${voucherWhere}`, ...voucherArgs))?.count || 0);
-      const records = await all(`SELECT record FROM workspace_records WHERE ${voucherWhere} ORDER BY record->>'date' DESC,COALESCE((record->>'createdAt')::bigint,0) DESC LIMIT $${voucherArgs.length + 1} OFFSET $${voucherArgs.length + 2}`, ...voucherArgs, pageSize, offset);
+      const voucherSort = COLLECTION_SORT_FIELDS.bankVouchers[options.sortBy || ""];
+      const voucherOrder = voucherSort ? `${voucherSort} ${options.sortDirection === "desc" ? "DESC" : "ASC"} NULLS LAST, COALESCE((record->>'createdAt')::bigint,0) DESC` : "record->>'date' DESC,COALESCE((record->>'createdAt')::bigint,0) DESC";
+      const records = await all(`SELECT record FROM workspace_records WHERE ${voucherWhere} ORDER BY ${voucherOrder} LIMIT $${voucherArgs.length + 1} OFFSET $${voucherArgs.length + 2}`, ...voucherArgs, pageSize, offset);
       return { records: records.map(item => item.record), count: voucherCount, page, pageSize };
     }
     if (options.collection === "partnerLedger") {
@@ -554,9 +631,18 @@ export async function workspaceCollection(user: Row, options: { collection: stri
         const runningBalance = (balances.get(entry.partner) || 0) + delta;
         balances.set(entry.partner, runningBalance);
         if (entry.kind === "Contribution") contributions += entry.amount; else withdrawals += entry.amount;
-        return { ...entry, runningBalance };
-      }).reverse();
-      return { records: withBalances.slice(offset, offset + pageSize), count: withBalances.length, page, pageSize, aggregates: { contributions, withdrawals } };
+        return { ...entry, runningBalance, contribution: entry.kind === "Contribution" ? entry.amount : 0, withdrawal: entry.kind === "Withdrawal" ? entry.amount : 0 };
+      });
+      const sortKey = options.sortBy && ["date", "partner", "kind", "contribution", "withdrawal", "method", "notes", "runningBalance"].includes(options.sortBy) ? options.sortBy : "";
+      const sortedEntries = withBalances.slice().sort((a, b) => {
+        if (sortKey) {
+          const left = a[sortKey as keyof typeof a], right = b[sortKey as keyof typeof b];
+          const compared = typeof left === "number" && typeof right === "number" ? left - right : String(left ?? "").localeCompare(String(right ?? ""), undefined, { numeric: true, sensitivity: "base" });
+          if (compared) return options.sortDirection === "desc" ? -compared : compared;
+        }
+        return b.date.localeCompare(a.date) || b.id.localeCompare(a.id);
+      });
+      return { records: sortedEntries.slice(offset, offset + pageSize), count: sortedEntries.length, page, pageSize, aggregates: { contributions, withdrawals } };
     }
     if (options.collection === "journals") {
       const journalArgs: unknown[] = [w.id];
@@ -566,7 +652,9 @@ export async function workspaceCollection(user: Row, options: { collection: stri
       if (term) { journalArgs.push(`%${term}%`); conditions.push(`(concat_ws(' ',j.record->>'id',j.record->>'number',j.record->>'reference',j.record->>'notes',j.record->>'status') ILIKE $${journalArgs.length} OR EXISTS (SELECT 1 FROM json_array_elements(j.record->'lines') line WHERE concat_ws(' ',line->>'description',line->>'accountId') ILIKE $${journalArgs.length}))`); }
       const journalWhere = conditions.join(" AND ");
       const journalCount = Number((await row(`SELECT COUNT(*)::int AS count FROM workspace_records j WHERE ${journalWhere}`, ...journalArgs))?.count || 0);
-      const records = await all(`SELECT j.record FROM workspace_records j WHERE ${journalWhere} ORDER BY j.record->>'date' DESC,COALESCE((j.record->>'createdAt')::bigint,0) DESC LIMIT $${journalArgs.length + 1} OFFSET $${journalArgs.length + 2}`, ...journalArgs, pageSize, offset);
+      const journalSort = ({ date: "j.record->>'date'", number: "j.record->>'number'", reference: "j.record->>'reference'", status: "j.record->>'status'", debit: "(SELECT COALESCE(SUM((line->>'debit')::numeric),0) FROM json_array_elements(COALESCE(j.record->'lines','[]'::json)) line)", credit: "(SELECT COALESCE(SUM((line->>'credit')::numeric),0) FROM json_array_elements(COALESCE(j.record->'lines','[]'::json)) line)", difference: "ABS((SELECT COALESCE(SUM((line->>'debit')::numeric),0)-COALESCE(SUM((line->>'credit')::numeric),0) FROM json_array_elements(COALESCE(j.record->'lines','[]'::json)) line))" } as Record<string, string>)[options.sortBy || ""];
+      const journalOrder = journalSort ? `${journalSort} ${options.sortDirection === "desc" ? "DESC" : "ASC"} NULLS LAST,COALESCE((j.record->>'createdAt')::bigint,0) DESC` : "j.record->>'date' DESC,COALESCE((j.record->>'createdAt')::bigint,0) DESC";
+      const records = await all(`SELECT j.record FROM workspace_records j WHERE ${journalWhere} ORDER BY ${journalOrder} LIMIT $${journalArgs.length + 1} OFFSET $${journalArgs.length + 2}`, ...journalArgs, pageSize, offset);
       return { records: records.map(item => item.record), count: journalCount, page, pageSize };
     }
     if (options.collection === "paymentHistory") {
@@ -582,14 +670,22 @@ export async function workspaceCollection(user: Row, options: { collection: stri
       const purchaseTerm = term ? (unionArgs.push(`%${term}%`), ` AND concat_ws(' ',p.record->>'id',p.record->>'number',p.record->>'method',p.record->>'head',c.record->>'name',c.record->>'company') ILIKE $${unionArgs.length}`) : "";
       const paymentTerm = term ? (unionArgs.push(`%${term}%`), ` AND concat_ws(' ',pm.record->>'id',pm.record->>'method',pm.record->>'head',pm.record->>'notes',pm.record->>'chequeNumber',pm.record->>'chequeBank',c.record->>'name',c.record->>'company',t.record->>'number') ILIKE $${unionArgs.length}`) : "";
       const partnerTerm = term ? (unionArgs.push(`%${term}%`), ` AND concat_ws(' ',pe.record->>'id',pe.record->>'partner',pe.record->>'notes',pe.record->>'method') ILIKE $${unionArgs.length}`) : "";
-      const historyUnion = `SELECT i.record->>'id' id,i.record->>'date' date,COALESCE(NULLIF(concat_ws(' · ',NULLIF(c.record->>'name',''),NULLIF(c.record->>'company','')),''),NULLIF(concat_ws(' · ',NULLIF(i.record->>'walkInName',''),NULLIF(i.record->>'walkInCompany',''),NULLIF(i.record->>'walkInPhone','')),''),'Walk-in customer') contact,i.record->>'number' reference,'Customer' kind,(i.record->>'paid')::numeric amount,i.record->'balanceAfter' balanceAfter,i.record->>'method' method,'' cheque,NULL::text chequeStatus,i.record->>'head' head FROM workspace_records i LEFT JOIN workspace_records c ON c.workspace=i.workspace AND c.collection='customers' AND c.record->>'id'=i.record->>'contactId' WHERE i.workspace=$1 AND i.collection='invoices' AND i.record->>'status' NOT IN ('draft','void') AND COALESCE((i.record->>'paid')::numeric,0)>0${invoiceDate}${invoiceTerm}
+      const historyUnion = `SELECT i.record->>'id' id,i.record->>'date' date,COALESCE(NULLIF(concat_ws(' · ',NULLIF(c.record->>'name',''),NULLIF(c.record->>'company','')),''),NULLIF(concat_ws(' · ',NULLIF(i.record->>'walkInName',''),NULLIF(i.record->>'walkInCompany',''),NULLIF(i.record->>'walkInPhone','')),''),'Walk-in customer') contact,i.record->>'number' reference,'Customer' kind,(i.record->>'paid')::numeric amount,i.record->'balanceAfter' balanceafter,i.record->>'method' method,'' cheque,NULL::text chequeStatus,i.record->>'head' head FROM workspace_records i LEFT JOIN workspace_records c ON c.workspace=i.workspace AND c.collection='customers' AND c.record->>'id'=i.record->>'contactId' WHERE i.workspace=$1 AND i.collection='invoices' AND i.record->>'status' NOT IN ('draft','void') AND COALESCE((i.record->>'paid')::numeric,0)>0${invoiceDate}${invoiceTerm}
         UNION ALL SELECT p.record->>'id',p.record->>'date',COALESCE(c.record->>'name','Walk-in customer'),p.record->>'number','Supplier',(p.record->>'paid')::numeric,p.record->'balanceAfter',p.record->>'method','',NULL::text,p.record->>'head' FROM workspace_records p LEFT JOIN workspace_records c ON c.workspace=p.workspace AND c.collection='suppliers' AND c.record->>'id'=p.record->>'contactId' WHERE p.workspace=$1 AND p.collection='purchases' AND p.record->>'status' NOT IN ('draft','void') AND COALESCE((p.record->>'paid')::numeric,0)>0${purchaseDate}${purchaseTerm}
         UNION ALL SELECT pm.record->>'id',pm.record->>'date',COALESCE(c.record->>'name','Walk-in customer'),CASE WHEN pm.record->>'accountLevel'='true' THEN 'Supplier account payment' WHEN pm.record->>'advance'='true' AND COALESCE(pm.record->>'tradeId','')='' THEN 'Unapplied advance' ELSE COALESCE(t.record->>'number','') END,pm.record->>'kind',(pm.record->>'amount')::numeric,pm.record->'balanceAfter',CASE WHEN pm.record->>'chequeStatus' IS NOT NULL THEN 'Cheque ' || (pm.record->>'chequeStatus') ELSE pm.record->>'method' END,CASE WHEN COALESCE(pm.record->>'chequeNumber','')<>'' THEN concat_ws(' · ',pm.record->>'chequeNumber',pm.record->>'chequeBank','due ' || (pm.record->>'chequeDate'),CASE WHEN pm.record->>'clearedDate' IS NOT NULL THEN 'cleared ' || (pm.record->>'clearedDate') END) ELSE '' END,pm.record->>'chequeStatus',pm.record->>'head' FROM workspace_records pm LEFT JOIN workspace_records c ON c.workspace=pm.workspace AND c.collection=CASE WHEN pm.record->>'kind'='Supplier' THEN 'suppliers' ELSE 'customers' END AND c.record->>'id'=pm.record->>'contactId' LEFT JOIN workspace_records t ON t.workspace=pm.workspace AND t.collection=CASE WHEN pm.record->>'kind'='Supplier' THEN 'purchases' ELSE 'invoices' END AND t.record->>'id'=pm.record->>'tradeId' WHERE pm.workspace=$1 AND pm.collection='payments'${paymentDate}${paymentTerm}
         UNION ALL SELECT pe.record->>'id',pe.record->>'date',pe.record->>'partner',COALESCE(pe.record->>'notes',''),'Partner ' || (pe.record->>'kind'),CASE WHEN pe.record->>'kind'='Contribution' THEN (pe.record->>'amount')::numeric ELSE -(pe.record->>'amount')::numeric END,pe.record->'balanceAfter',pe.record->>'method','',NULL::text,'Partner capital' FROM workspace_records pe WHERE pe.workspace=$1 AND pe.collection='partners'${partnerDate}${partnerTerm}`;
       const filteredUnion = term ? `SELECT * FROM (${historyUnion}) h WHERE concat_ws(' ',h.id,h.date,h.contact,h.reference,h.kind,h.method,h.cheque,h.head) ILIKE $${unionArgs.push(`%${term}%`)}` : historyUnion;
       const countResult = await row(`SELECT COUNT(*)::int AS count FROM (${filteredUnion}) history`, ...unionArgs);
-      const records = await all(`SELECT * FROM (${filteredUnion}) history ORDER BY date DESC,id DESC LIMIT $${unionArgs.length + 1} OFFSET $${unionArgs.length + 2}`, ...unionArgs, pageSize, offset);
-      return { records: records.map(item => ({ ...item, amount: Number(item.amount || 0) })), count: Number(countResult?.count || 0), page, pageSize };
+      const recordArgs = [...unionArgs];
+      let historySort = COLLECTION_SORT_FIELDS.paymentHistory[options.sortBy || ""];
+      const accountSort = /^accountAfter:([0-9a-f-]{36})$/i.exec(options.sortBy || "");
+      if (accountSort) {
+        recordArgs.push(accountSort[1]);
+        historySort = `(SELECT NULLIF(entry->>'balance','')::numeric FROM json_array_elements(COALESCE(history.balanceafter->'bankAccounts','[]'::json)) entry WHERE entry->>'id'=$${recordArgs.length})`;
+      }
+      const historyOrder = historySort ? `${historySort} ${options.sortDirection === "desc" ? "DESC" : "ASC"} NULLS LAST, history.date DESC, history.id DESC` : "date DESC,id DESC";
+      const records = await all(`SELECT * FROM (${filteredUnion}) history ORDER BY ${historyOrder} LIMIT $${recordArgs.length + 1} OFFSET $${recordArgs.length + 2}`, ...recordArgs, pageSize, offset);
+      return { records: records.map(item => ({ ...item, balanceAfter: item.balanceafter, amount: Number(item.amount || 0) })), count: Number(countResult?.count || 0), page, pageSize };
     }
     if (["invoices", "purchases"].includes(options.collection)) {
       const store = await loadWorkspaceStore(w);
@@ -603,11 +699,37 @@ export async function workspaceCollection(user: Row, options: { collection: stri
       if (options.collection === "invoices" && options.module === "Payments" && options.paymentMethod === "Cheque") filtered = filtered.filter(trade => !trade.contactId);
       if (options.module === "Sales" || options.module === "Inventory") filtered = filtered.filter(trade => trade.status !== "draft" && trade.status !== "void");
       if (options.productId) filtered = filtered.filter(trade => trade.lines.some(line => line.productId === options.productId));
-      const sorted = filtered.slice().sort((a, b) => b.date.localeCompare(a.date) || b.number.localeCompare(a.number, undefined, { numeric: true }));
+      const sortKey = options.sortBy && COLLECTION_SORT_FIELDS[options.collection]?.[options.sortBy] ? options.sortBy : "";
+      const tradeSortValue = (trade: Trade, key: string): string | number => {
+        if (key === "createdByName") return trade.createdByName || "";
+        if (key === "contactName") return (options.collection === "purchases" ? store.suppliers : store.customers).find(contact => contact.id === trade.contactId)?.name || trade.walkInName || "";
+        if (key.startsWith("line")) {
+          const line = trade.lines.find(item => !options.productId || item.productId === options.productId);
+          if (!line) return "";
+          if (key === "lineQty") return line.qty;
+          if (key === "linePrice") return line.price;
+          if (key === "lineProduct") return store.products.find(product => product.id === line.productId)?.name || "";
+          if (key === "lineAttributes") { const product = store.products.find(item => item.id === line.productId); return [product?.color || "", product?.gsm || ""].join(" "); }
+          if (key === "lineUnit") return line.unit || store.products.find(product => product.id === line.productId)?.unit || "";
+          const discount = subtotal(trade) ? round((trade.discount * line.qty * line.price) / subtotal(trade)) : 0;
+          return key === "lineDiscount" ? discount : line.qty * line.price - discount;
+        }
+        return (trade as unknown as Record<string, unknown>)[key] as string | number || "";
+      };
+      const sorted = filtered.slice().sort((a, b) => {
+        if (sortKey) {
+          const left = tradeSortValue(a, sortKey), right = tradeSortValue(b, sortKey);
+          const compared = typeof left === "number" && typeof right === "number" ? left - right : String(left ?? "").localeCompare(String(right ?? ""), undefined, { numeric: true, sensitivity: "base" });
+          if (compared) return options.sortDirection === "desc" ? -compared : compared;
+        }
+        return b.date.localeCompare(a.date) || b.number.localeCompare(a.number, undefined, { numeric: true });
+      });
       const records = sorted.slice(offset, offset + pageSize).map(trade => options.productId ? { ...trade, lines: trade.lines.filter(line => line.productId === options.productId) } : trade);
       return { records, count: sorted.length, page, pageSize, aggregates: options.module === "Sales" ? { quantity: sorted.reduce((sum, trade) => sum + trade.lines.filter(line => !options.productId || line.productId === options.productId).reduce((n, line) => n + line.qty, 0), 0), revenue: profit(store, options.from || "", options.to || "").revenue } : options.module === "Billing" ? { total: sorted.reduce((sum, trade) => sum + total(trade), 0) } : undefined };
     }
-    const orderBy = options.collection === "dailyCloses" ? "record->>'date' DESC, record->>'closedAt' DESC" : options.collection === "movements" ? "record->>'date' DESC, COALESCE((record->>'createdAt')::bigint,0) DESC,record_id DESC" : "ordinal DESC";
+    const genericSort = COLLECTION_SORT_FIELDS[options.collection]?.[options.sortBy || ""];
+    const direction = options.sortDirection === "desc" ? "DESC" : "ASC";
+    const orderBy = genericSort ? `${genericSort} ${direction} NULLS LAST, ordinal DESC` : options.collection === "dailyCloses" ? "record->>'date' DESC, record->>'closedAt' DESC" : options.collection === "movements" ? "record->>'date' DESC, COALESCE((record->>'createdAt')::bigint,0) DESC,record_id DESC" : "ordinal DESC";
     const records = await all(`SELECT record_id,ordinal,record FROM workspace_records WHERE ${where} ORDER BY ${orderBy} LIMIT $${args.length + 1} OFFSET $${args.length + 2}`, ...args, pageSize, offset);
     const meta = options.collection === "customers" || options.collection === "suppliers" ? await contactBillCounts(w, options.collection, records.map(item => item.record.id)) : undefined;
     return { records: records.map(item => item.record), count, page, pageSize, aggregates, ...(meta ? { meta } : {}) };
@@ -630,7 +752,7 @@ async function contactBillCounts(w: Row, collection: "customers" | "suppliers", 
     billBalances: Object.fromEntries(ids.map(id => [id, contactBalance(store, collection === "customers" ? "Customer" : "Supplier", id)])) as Record<string, number>,
   };
 }
-export async function workspaceReport(user: Row, options: { query?: string; from?: string; to?: string; status?: string; paymentMethod?: string; report: string; reportContact?: string; reportProduct?: string; manufacturer?: boolean; page?: number; pageSize?: number; all?: boolean }) {
+export async function workspaceReport(user: Row, options: { query?: string; from?: string; to?: string; status?: string; paymentMethod?: string; report: string; reportContact?: string; reportProduct?: string; reportCategory?: string; manufacturer?: boolean; sortBy?: string; sortDirection?: "asc" | "desc"; page?: number; pageSize?: number; all?: boolean }) {
   return transaction(async () => {
     await query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const w = await workspace(user);
@@ -639,18 +761,25 @@ export async function workspaceReport(user: Row, options: { query?: string; from
     if (memberRecord.role !== "owner" && !memberRecord.modules.includes("Reports"))
       throw Object.assign(new Error("You do not have permission to view Reports."), { status: 403 });
     const store = await loadWorkspaceStore(w);
-    const data = createReportData(store, {
+    const reportData = createReportData(store, {
       query: options.query || "", from: options.from || "", to: options.to || "",
       status: options.status || "All", paymentMethod: options.paymentMethod || "All",
       report: options.report, reportContact: options.reportContact || "",
-      reportProduct: options.reportProduct || "", manufacturer: !!options.manufacturer && w.business_type === "manufacturer",
+      reportProduct: options.reportProduct || "", reportCategory: options.reportCategory || "All categories", manufacturer: !!options.manufacturer && w.business_type === "manufacturer",
     });
+    const reportSummary = reportPrintSummary(options.report, reportData);
+    const expenseCategoryTotals = options.report === "Expense report"
+      ? store.expenses.filter(expense => (!options.from || expense.date >= options.from) && (!options.to || expense.date <= options.to) && ((options.reportCategory || "All categories") === "All categories" || expense.category === options.reportCategory) && matchesQuery(options.query || "", expense.category, expense.head, expense.notes))
+        .reduce<Record<string, number>>((totals, expense) => { const category = expense.category || "Uncategorized"; totals[category] = (totals[category] || 0) + expense.amount; return totals; }, {})
+      : undefined;
+    const reportExtras = { summary: reportSummary, ...(expenseCategoryTotals ? { expenseCategoryTotals } : {}) };
+    const data = sortReportData(reportData, options.sortBy || "", options.sortDirection === "desc" ? "desc" : "asc");
     const count = data.rows.length;
     const pageSize = Math.max(1, Math.min(100, Math.floor(options.pageSize || 25)));
     const page = Math.max(1, Math.floor(options.page || 1));
-    if (options.all) return { ...data, count, page: 1, pageSize: count || 1 };
+    if (options.all) return { ...data, ...reportExtras, count, page: 1, pageSize: count || 1 };
     const offset = (page - 1) * pageSize;
-    return { ...data, rows: data.rows.slice(offset, offset + pageSize), customerIds: data.customerIds?.slice(offset, offset + pageSize), count, page, pageSize };
+    return { ...paginateReportData(data, offset, pageSize), ...reportExtras, count, page, pageSize };
   });
 }
 function trialAccess(w: Row) {
@@ -898,6 +1027,11 @@ export async function reviewTestimonial(user: Row, body: Row) {
 async function readSnapshot(user: Row, existingWorkspace?: Row, details = true, includeStore = true) {
   const w = existingWorkspace || await workspace(user);
   const m = await member(w, user);
+  const snapshotStore = includeStore ? await loadWorkspaceStore(w) : emptyStore();
+  if (m.role !== "owner") {
+    snapshotStore.employees = [];
+    snapshotStore.holidays = [];
+  }
   return {
     id: w.id,
     name: w.name,
@@ -905,7 +1039,7 @@ async function readSnapshot(user: Row, existingWorkspace?: Row, details = true, 
     image: w.image,
     timeZone: w.time_zone || "UTC",
     revision: w.revision,
-    store: includeStore ? await loadWorkspaceStore(w) : emptyStore(),
+    store: snapshotStore,
     member: m,
     members:
       details && m.role === "owner"
@@ -923,7 +1057,7 @@ async function readSnapshot(user: Row, existingWorkspace?: Row, details = true, 
     audit:
       details && m.role === "owner"
         ? await all(
-            'SELECT id,actor,module,action,records,"occurredAt","receivedAt","emailStatus" FROM events WHERE workspace=$1 ORDER BY "receivedAt" DESC LIMIT 300',
+            'SELECT id,actor,module,action,records,"occurredAt","receivedAt","emailStatus",location FROM events WHERE workspace=$1 ORDER BY "receivedAt" DESC LIMIT 300',
             w.id,
           )
         : [],
@@ -1117,7 +1251,7 @@ export async function mutate(user: Row, body: Row) {
         const { store: nextStore, records } = prepareSyncChange(store, { ...c, store: submittedStore }, { actor: m, occurredAt: c.occurredAt, receivedAt: new Date().toISOString(), workspaceId: w.id });
         console.info("Workspace sync validation timing", { validationMs: Date.now() - validationStartedAt });
         canonicalDelta = createStoreDelta(submittedStore, nextStore);
-        await event(w, user, c.module, c.action, records, c.id, c.occurredAt);
+        await event(w, user, c.module, c.action, records, c.id, c.occurredAt, c.location);
         store = nextStore;
         revision++;
         accepted.push(c.id);
@@ -1176,7 +1310,7 @@ export async function mutate(user: Row, body: Row) {
     }
     owner(w, user);
     if (body.action === "backup" || body.action === "backup-recovery") {
-      const audit = await all('SELECT id,actor,module,action,records,"occurredAt","receivedAt","emailStatus" FROM events WHERE workspace=$1 ORDER BY "receivedAt" DESC,id DESC', w.id);
+      const audit = await all('SELECT id,actor,module,action,records,"occurredAt","receivedAt","emailStatus",location FROM events WHERE workspace=$1 ORDER BY "receivedAt" DESC,id DESC', w.id);
       const beforeStore = await loadWorkspaceStore(w);
       let store = beforeStore;
       if (body.action === "backup-recovery") {
@@ -1198,9 +1332,9 @@ export async function mutate(user: Row, body: Row) {
       if (existingAudit.some(a => a.workspace !== w.id)) throw new Error("Backup audit ID belongs to another workspace.");
       const existingIds = new Set(existingAudit.map(a => a.id)), missing = backup.audit.filter(a => !existingIds.has(a.id));
       for (let offset = 0; offset < missing.length; offset += 500) {
-        await query(`INSERT INTO events(id,workspace,actor,module,action,records,"occurredAt","receivedAt","emailStatus")
-          SELECT e.id,$1,e.actor,e.module,e.action,e.records,e."occurredAt",e."receivedAt",'sent'
-          FROM jsonb_to_recordset($2::jsonb) AS e(id text,actor text,module text,action text,records text,"occurredAt" text,"receivedAt" text)`, [w.id, JSON.stringify(missing.slice(offset, offset + 500))]);
+        await query(`INSERT INTO events(id,workspace,actor,module,action,records,"occurredAt","receivedAt","emailStatus",location)
+          SELECT e.id,$1,e.actor,e.module,e.action,e.records,e."occurredAt",e."receivedAt",'sent',COALESCE(e.location,'Unavailable')
+          FROM jsonb_to_recordset($2::jsonb) AS e(id text,actor text,module text,action text,records text,"occurredAt" text,"receivedAt" text,location text)`, [w.id, JSON.stringify(missing.slice(offset, offset + 500))]);
       }
       await persistWorkspaceStore(w, beforeStore, backup.store, Number(w.revision) + 1);
       await event(w, user, "Settings", "Backup restored", JSON.stringify({ reason, exportedAt: backup.exportedAt, restoredRevision: backup.revision, previousRevision: w.revision }));

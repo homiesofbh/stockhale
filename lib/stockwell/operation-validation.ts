@@ -26,6 +26,23 @@ export function validateStore(s: Store, before?: Store) {
   const invoicesById = new Map(s.invoices.map(t => [t.id, t]));
   const purchasesById = new Map(s.purchases.map(t => [t.id, t]));
   const chequePaymentIds = new Set(s.payments.filter(p => p.method === "Cheque").map(p => p.id));
+  const employeeIds = new Set<string>();
+  const machineIds = new Set<string>();
+  for (const employee of s.employees || []) {
+    check(typeof employee.name === "string" && !!employee.name.trim() && Number.isFinite(employee.monthlySalary) && employee.monthlySalary >= 0 && round(employee.monthlySalary) === employee.monthlySalary, "Invalid employee details.");
+    check(typeof employee.active === "boolean" && [employee.phone, employee.mobile, employee.address, employee.jobTitle, employee.machineId, employee.notes].every(value => typeof value === "string"), "Invalid employee details.");
+    check(!employee.hireDate || validDate(employee.hireDate), "Invalid employee start date.");
+    const machineId = employee.machineId.trim().toLocaleLowerCase();
+    check(!machineId || !machineIds.has(machineId), "Attendance machine ID must be unique.");
+    machineIds.add(machineId); employeeIds.add(employee.id);
+  }
+  if (before) for (const old of before.employees || []) check(employeeIds.has(old.id), "Employees must be deactivated instead of deleted.");
+  const holidayDates = new Set<string>();
+  for (const holiday of s.holidays || []) {
+    check(validDate(holiday.date) && !!holiday.name.trim() && typeof holiday.notes === "string", "Invalid holiday details.");
+    check(!holidayDates.has(holiday.date), "Only one holiday may be saved per date.");
+    holidayDates.add(holiday.date);
+  }
   for (const key of ["heads", "categories", "expenseCategories", "units"] as const) check((s[key] || []).every(v => typeof v === "string" && !!v.trim()), `Invalid ${key}.`);
   const skuOwners = new Map<string, string>();
   const barcodeOwners = new Map<string, string>();
@@ -69,13 +86,50 @@ export function validateStore(s: Store, before?: Store) {
   for (const p of s.payments) {
     const trade = (p.kind === "Customer" ? invoicesById : purchasesById).get(p.tradeId);
     if (p.accountLevel) {
+      if (p.amount < 0 && p.refundSources?.length) {
+        const contacts = p.kind === "Customer" ? s.customers : s.suppliers;
+        const keys = p.refundSources.map(source => [source.tradeId, source.advanceId, source.accountPaymentId, source.accountBalance ? "balance" : undefined].filter(Boolean));
+        check(!!p.contactId && contacts.some(contact => contact.id === p.contactId) && !p.tradeId && validDate(p.date) && round(p.amount) === p.amount &&
+          round(p.refundSources.reduce((sum, source) => sum + source.amount, 0)) === Math.abs(p.amount) && keys.every(key => key.length === 1) && new Set(keys.map(key => key[0])).size === keys.length &&
+          p.refundSources.every(source => Number.isFinite(source.amount) && source.amount > 0 && round(source.amount) === source.amount) && s.heads.includes(p.head), "Invalid credit refund source allocation.");
+        check(p.method === "Cash" || p.method === "Bank" || p.method === "Cheque" || !!s.financialAccounts?.some(account => account.name === p.method && account.active !== false), "Invalid credit refund account.");
+        check(p.method !== "Cheque" || !!p.chequeNumber && !!p.chequeBank && validDate(p.chequeDate || "") && ["pending", "cleared", "bounced", "cancelled"].includes(p.chequeStatus || "pending"), "Invalid credit refund cheque details.");
+        continue;
+      }
+      if (p.reversalOfCorrectionId) {
+        const correction = (s.corrections || []).find(item => item.id === p.reversalOfCorrectionId);
+        const settlement = correction?.settlement;
+        check(!!correction && correction.after.status === "void" && correction.before.contactId === p.contactId &&
+          (correction.kind === "Sale" ? p.kind === "Customer" : p.kind === "Supplier") && settlement?.disposition === "refunded" &&
+          settlement.refundPaymentId === p.id && settlement.refundAmount === Math.abs(p.amount) && settlement.date === p.date &&
+          settlement.method === p.method && p.amount < 0 && validDate(p.date) && s.heads.includes(p.head), "Invalid paid-bill reversal refund.");
+        check(p.method === "Cash" || p.method === "Bank" || !!s.financialAccounts?.some(account => account.id === p.financialAccountId && account.name === p.method && account.active !== false), "Invalid paid-bill refund account.");
+        continue;
+      }
       check(p.kind === "Supplier" && !p.advance && !p.tradeId && s.suppliers.some(c => c.id === p.contactId) && validDate(p.date) && Number.isFinite(p.amount) && p.amount !== 0 && round(p.amount) === p.amount && s.heads.includes(p.head), "Invalid supplier account payment.");
       check(p.method === "Cash" || p.method === "Bank" || p.method === "Cheque" || !!s.financialAccounts?.some(a => a.name === p.method), "Invalid supplier payment method.");
       check(p.method !== "Cheque" || !!p.chequeNumber && !!p.chequeBank && validDate(p.chequeDate || "") && ["pending", "cleared", "bounced", "cancelled"].includes(p.chequeStatus || "pending"), "Invalid cheque details.");
       continue;
     }
     if (p.advance) {
+      if (p.reversalOfCorrectionId) {
+        const correction = (s.corrections || []).find(item => item.id === p.reversalOfCorrectionId);
+        check(!!correction && correction.after.status === "void" && correction.before.contactId === p.contactId &&
+          (correction.kind === "Sale" ? p.kind === "Customer" : p.kind === "Supplier") && correction.settlement?.advancePaymentId === p.id &&
+          correction.settlement.retainedAmount === p.amount && p.method === "Credit adjustment" && p.amount > 0 && !p.tradeId && validDate(p.date) && s.heads.includes(p.head),
+          "Invalid retained credit from paid-bill reversal.");
+        continue;
+      }
       check(!p.tradeId && !!p.contactId && validDate(p.date) && Number.isFinite(p.amount) && p.amount !== 0 && round(p.amount) === p.amount && s.heads.includes(p.head), "Invalid advance payment.");
+      if (p.method === "Credit adjustment") {
+        check(p.amount > 0 && p.notes.startsWith("Return credit held as advance from ") && s.payments.some(source =>
+          source.method === "Credit adjustment" && source.amount === -p.amount && source.kind === p.kind && source.contactId === p.contactId &&
+          source.date === p.date && !!source.tradeId && source.notes.startsWith("Return credit transferred to advance for ") &&
+          !!tradeById.get(source.tradeId) && tradeById.get(source.tradeId)!.contactId === p.contactId,
+        ), "A return-credit advance must be paired with its linked credit transfer.");
+      } else {
+        check(p.method === "Cash" || p.method === "Bank" || p.method === "Cheque" || !!s.financialAccounts?.some(account => account.name === p.method), "Invalid advance payment method.");
+      }
       continue;
     }
     if (p.advanceApplication) {
@@ -94,6 +148,15 @@ export function validateStore(s: Store, before?: Store) {
       continue;
     }
     check(!!trade && isPosted(trade) && trade.contactId === p.contactId && validDate(p.date) && Number.isFinite(p.amount) && p.amount !== 0 && round(p.amount) === p.amount && s.heads.includes(p.head), "Invalid payment link or amount.");
+    if (p.method === "Credit adjustment") {
+      const preTransferBalance = trade ? balance(s, trade) + p.amount : 0;
+      check(p.amount < 0 && !!trade && p.notes.startsWith("Return credit transferred to advance for ") && s.returns.some(entry => entry.tradeId === p.tradeId && entry.date === p.date) && preTransferBalance < 0 && p.amount >= preTransferBalance && s.payments.some(advance =>
+        advance.advance && !advance.tradeId && advance.method === "Credit adjustment" && advance.amount === -p.amount && advance.kind === p.kind && advance.contactId === p.contactId &&
+        advance.date === p.date && advance.notes.startsWith("Return credit held as advance from "),
+      ), "A return-credit transfer must settle an existing credit and be paired with its advance.");
+    } else {
+      check(p.method === "Cash" || p.method === "Bank" || p.method === "Cheque" || !!s.financialAccounts?.some(account => account.name === p.method), "Invalid payment method.");
+    }
     check(p.method !== "Cheque" || !!p.chequeNumber && !!p.chequeBank && validDate(p.chequeDate || "") && ["pending", "cleared", "bounced", "cancelled"].includes(p.chequeStatus || "pending"), "Invalid cheque details.");
   }
   for (const source of s.payments.filter(payment => payment.advance && !payment.tradeId)) {
@@ -211,7 +274,11 @@ export function validateOperations(before: Store, after: Store, module: string, 
   check(after.returns.filter(item => oldReturnIds.has(item.id)).length === before.returns.length, "Existing returns cannot be removed.");
   for (const old of before.expenses) {
     const next = after.expenses.find(expense => expense.id === old.id);
-    check(!!next, "Expenses cannot be deleted.");
+    if (!next) {
+      check(module === "Expenses" && actor.role === "owner", "Only the workspace owner can delete expenses.");
+      requireOpenDate(before, old.date);
+      continue;
+    }
     if (!same(old, next)) {
       const { attachments: oldAttachments = [], ...oldDetails } = old;
       const { attachments: nextAttachments = [], ...nextDetails } = next!;
@@ -255,10 +322,15 @@ export function validateOperations(before: Store, after: Store, module: string, 
     check(actor.id === correction.actorId && actor.role === "owner", "Only the owner can record corrections.");
     const old = [...before.invoices, ...before.purchases].find(t => t.id === correction.tradeId);
     check(!!old && same(old, correction.before), "Correction before-history does not match the original bill.");
-    const replay = correctTrade(before, correction.kind, correction.after, correction.reason, actor, correction.date);
+    const settlement = correction.settlement;
+    const replay = correctTrade(before, correction.kind, correction.after, correction.reason, actor, correction.date, settlement ? {
+      disposition: settlement.disposition, refundAmount: settlement.refundAmount, date: settlement.date, method: settlement.method,
+      financialAccountId: settlement.financialAccountId, refundPaymentId: settlement.refundPaymentId, advancePaymentId: settlement.advancePaymentId,
+    } : undefined);
     if (correction.kind === "Purchase") expectedProducts = replay.products;
     const computed = replay.corrections!.at(-1)!;
     check(same(computed.after, correction.after), "Invalid corrected bill.");
+    check(same(computed.settlement, correction.settlement), "Invalid paid-bill reversal settlement.");
     expectedMovements.push(...replay.movements.slice(before.movements.length));
   }
   const replayedOpenings: Store["movements"] = [];
@@ -410,7 +482,9 @@ export function validateOperations(before: Store, after: Store, module: string, 
       check(returnNoteMigration || additions(before.chequeEvents || [], after.chequeEvents || []).some(e => e.paymentId === p.id), "Payments are locked; use the cheque lifecycle or a refund.");
     }
   }
-  let paymentBase = { ...before, invoices: after.invoices, purchases: after.purchases, customers: after.customers };
+  // Return workflows can create a refund or move the resulting credit into
+  // advances in the same atomic change, so payment replay must see those returns.
+  let paymentBase = { ...before, invoices: after.invoices, purchases: after.purchases, customers: after.customers, returns: after.returns, corrections: after.corrections };
   for (const p of additions(before.payments, after.payments)) {
     requireOpenDate(before, p.date);
     const replay = recordPayment(paymentBase, p);

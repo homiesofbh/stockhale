@@ -180,6 +180,74 @@ test("paid sales return creates credit; refund settles credit and cash", () => {
     100,
   );
 });
+test("credit refunds allocate to their origin and reserve pending cheques", () => {
+  let s = ret(trade(fixture(), "Sale", { paid: 200 }));
+  const sale = s.invoices[0];
+  assert.equal(m.availableContactCredit(s, "Customer", "c1"), 100);
+  s = m.refundContactCredit(s, "Customer", "c1", 40, "Cheque", "Customer payments", date, "Partial return refund", `trade:${sale.id}`, {
+    chequeNumber: "R-1", chequeBank: "Test Bank", chequeDate: date,
+  });
+  assert.equal(m.balance(s, sale), -100);
+  assert.equal(m.availableContactCredit(s, "Customer", "c1"), 60);
+  assert.equal(m.availableContactCreditSources(s, "Customer", "c1")[0].amount, 60);
+  s = m.clearCheque(s, s.payments.at(-1).id, date);
+  assert.equal(m.balance(s, sale), -60);
+  assert.equal(m.availableContactCredit(s, "Customer", "c1"), 60);
+  assert.throws(() => m.refundContactCredit(s, "Customer", "c1", 61, "Cash", "Customer payments", date, "Too much", `trade:${sale.id}`), /enough available balance/);
+});
+test("mixed cash and advance return refunds restore the advance portion", () => {
+ let s = m.saveProduct(m.emptyStore(), { ...product, id: "mixed", price: 150, cost: 80 }, 4);
+ s.customers.push({ id: "mixed-customer", name: "Mixed", phone: "", email: "", address: "" });
+ s = m.recordTrade(s, "Sale", { id: "mixed-sale", date, contactId: "mixed-customer", lines: [{ productId: "mixed", qty: 4, price: 150, cost: 80 }], discount: 0, tax: 0, paid: 150, method: "Cash", head: "Sales" });
+ s = m.recordPayment(s, { id: "mixed-advance", date, kind: "Customer", contactId: "mixed-customer", tradeId: "", advance: true, amount: 450, method: "Cash", head: "Customer payments", notes: "Advance" });
+ const original = s.invoices[0];
+ s = m.applyAdvanceToTrade(s, original, 450, date);
+ const returned = m.recordReturn(s, { id: "mixed-return", date, kind: "Sales return", tradeId: original.id, productId: "mixed", qty: 4, reason: "Full return", amount: 0, cost: 0 });
+ const totalCredit = Math.max(0, -m.balance(returned, original));
+ const originalPaid = m.paid(s, original);
+ const appliedCredit = s.payments.filter(payment => payment.advanceApplication && payment.tradeId === original.id).reduce((sum, payment) => sum + payment.amount, 0);
+ const creditRestore = Math.min(totalCredit, Math.round(totalCredit * appliedCredit / originalPaid * 100) / 100);
+ const cashRefund = totalCredit - creditRestore;
+ const cashSources = m.availableContactCreditSources(returned, "Customer", original.contactId).filter(source => source.tradeId === original.id);
+ let next = m.recordPayment(returned, { id: "mixed-refund", date, kind: "Customer", contactId: original.contactId, tradeId: "", accountLevel: true, refundSources: [{ tradeId: original.id, amount: cashRefund }], amount: -cashRefund, method: "Cash", head: "Customer payments", notes: "Return refund" });
+ next = m.recordPayment(next, { id: "mixed-transfer", date, kind: "Customer", contactId: original.contactId, tradeId: original.id, amount: -creditRestore, method: "Credit adjustment", head: "Customer payments", notes: `Return credit transferred to advance for ${original.number}` });
+ next = m.recordPayment(next, { id: "mixed-restored", date, kind: "Customer", contactId: original.contactId, tradeId: "", advance: true, amount: creditRestore, method: "Credit adjustment", head: "Customer payments", notes: `Return credit held as advance from ${original.number}` });
+ assert.equal(totalCredit, 600);
+ assert.equal(cashSources.reduce((sum, source) => sum + source.amount, 0), 600);
+ assert.equal(cashRefund, 150);
+ assert.equal(creditRestore, 450);
+ assert.equal(m.unappliedAdvanceBalance(next, "Customer", original.contactId), 450);
+ assert.equal(m.balance(next, original), 0);
+});
+
+test("return credit can be retained as an advance and applied to a later bill", () => {
+  let s = ret(trade(fixture(), "Sale", { paid: 200 }));
+  const original = s.invoices[0];
+  assert.equal(m.balance(s, original), -100);
+
+  s = m.recordPayment(s, {
+    id: "return-credit-transfer", date, kind: "Customer", contactId: "c1", tradeId: original.id,
+    amount: -100, method: "Credit adjustment", head: "Customer payments",
+    notes: `Return credit transferred to advance for ${original.number}`,
+  });
+  s = m.recordPayment(s, {
+    id: "return-credit-advance", date, kind: "Customer", contactId: "c1", tradeId: "", advance: true,
+    amount: 100, method: "Credit adjustment", head: "Customer payments",
+    notes: `Return credit held as advance from ${original.number}`,
+  });
+  assert.equal(m.balance(s, original), 0);
+  assert.equal(m.unappliedAdvanceBalance(s, "Customer", "c1"), 100);
+  assert.equal(m.financialRows(s).reduce((sum, row) => sum + row.cash + row.bank, 0), 200);
+
+  s = m.recordTrade(s, "Sale", {
+    id: "later-sale", number: "", date, contactId: "c1",
+    lines: [{ productId: "p1", qty: 1, price: 100, cost: 60 }],
+    discount: 0, tax: 0, paid: 0, method: "Cash", head: "Sales",
+  });
+  s = m.applyAdvanceToTrade(s, s.invoices.find(item => item.id === "later-sale"), 100, date);
+  assert.equal(m.balance(s, s.invoices.find(item => item.id === "later-sale")), 0);
+  assert.equal(m.unappliedAdvanceBalance(s, "Customer", "c1"), 0);
+});
 test("supplier return credit can be received back in bank", () => {
   let s = ret(trade(fixture(), "Purchase", { paid: 120 }), {
     kind: "Purchase return",

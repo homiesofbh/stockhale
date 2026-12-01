@@ -1,11 +1,12 @@
 "use client";
 import { BarcodeInput } from "@/components/stockwell/barcode-input";
 import { GlassSelect } from "@/components/stockwell/glass-select";
-import { Field } from "@/components/stockwell/ui";
-import { balance, findProductByCode, money, paid, recordPayment, recordReturn, roundQty, subtotal, today, total, uid, type Store, type Trade, type Product, type ReturnRecord } from "@/lib/stockwell/model";
+import { Field, NumericInput} from "@/components/stockwell/ui";
+import { availableContactCreditSources, balance, findProductByCode, isSettledPayment, money, paid, recordPayment, recordReturn, roundQty, subtotal, today, total, uid, type Store, type Trade, type Product, type ReturnRecord } from "@/lib/stockwell/model";
 import type { Dispatch, SetStateAction } from "react";
 import { useState, type FormEvent } from "react";
 import { useServerCollection } from "@/lib/stockwell/use-server-collection";
+import { useRecoverableState } from "../ui-state-recovery";
 import { ServerPagination } from "@/components/stockwell/ui";
 
 type Props = {
@@ -32,13 +33,13 @@ export function ReturnForm({
   setReturnKind,
   setSelectedTrade,
 }: Props) {
-  const [returnLines, setReturnLines] = useState<ReturnLineDraft[]>([
+  const [returnLines, setReturnLines] = useRecoverableState<ReturnLineDraft[]>("form.return.lines", [
     { id: uid(), productId: "", qty: "" },
   ]);
-  const [scan, setScan] = useState("");
+  const [scan, setScan] = useRecoverableState("form.return.scan", "");
   const [scanError, setScanError] = useState("");
-  const [refundMode, setRefundMode] = useState<RefundMode>("Refund payment");
-  const [tradeSearch, setTradeSearch] = useState("");
+  const [refundMode, setRefundMode] = useRecoverableState<RefundMode>("form.return.refund-mode", "Refund payment");
+  const [tradeSearch, setTradeSearch] = useRecoverableState("form.return.trade-search", "");
 
   const trades = returnKind === "Sales return" ? s.invoices : s.purchases;
   const tradePage = useServerCollection<Trade>({ collection: returnKind === "Sales return" ? "invoices" : "purchases", module: returnKind === "Sales return" ? "Billing" : "Purchases", query: tradeSearch, postedOnly: true, pageSize: 15, enabled: returnKind !== "Damaged stock" });
@@ -56,6 +57,24 @@ export function ReturnForm({
     ? (returnKind === "Sales return" ? s.customers : s.suppliers).find((contact) => contact.id === selectedOriginal.contactId)?.name
     : "Walk-in customer";
   const hasLinkedParty = returnKind !== "Damaged stock" && !!selectedOriginal?.contactId;
+  const previewRefund = (() => {
+    if (!selectedOriginal || refundMode !== "Refund payment") return undefined;
+    const lines = returnLines.filter(line => line.productId && Number(line.qty) > 0);
+    if (!lines.length) return undefined;
+    try {
+      const previewStore = lines.reduce((next, line) => recordReturn(next, {
+        id: `preview-${line.id}`, date: today(), kind: returnKind as "Sales return" | "Purchase return" | "Damaged stock",
+        tradeId: selectedOriginal.id, productId: line.productId, qty: Number(line.qty), reason: "Preview", amount: 0, cost: 0,
+      }), s);
+      const value = previewStore.returns.slice(s.returns.length).reduce((sum, item) => sum + item.amount, 0);
+      const credit = Math.min(value, Math.max(0, -balance(previewStore, selectedOriginal)));
+      const applied = s.payments.filter(payment => payment.advanceApplication && payment.kind === (returnKind === "Sales return" ? "Customer" : "Supplier") && payment.contactId === selectedOriginal.contactId && payment.tradeId === selectedOriginal.id && isSettledPayment(payment))
+        .reduce((sum, payment) => sum + payment.amount, 0);
+      const originalPaid = paid(s, selectedOriginal);
+      const restored = originalPaid > 0 ? Math.min(credit, Math.round(credit * applied / originalPaid * 100) / 100) : 0;
+      return { total: credit, cash: Math.round((credit - restored) * 100) / 100, credit: restored };
+    } catch { return undefined; }
+  })();
 
   function scanProduct(code = scan) {
     try {
@@ -115,19 +134,52 @@ export function ReturnForm({
           const canRefund = credit > 0 && (
             hasParty ? refundMode === "Refund payment" : true
           );
+          const originalCreditApplied = original ? s.payments
+            .filter(payment => payment.advanceApplication && payment.kind === (kind === "Sales return" ? "Customer" : "Supplier") && payment.contactId === original.contactId && payment.tradeId === original.id && isSettledPayment(payment))
+            .reduce((sum, payment) => sum + payment.amount, 0) : 0;
+          const originalPaid = original ? paid(s, original) : 0;
+          const creditRestore = canRefund && hasParty && originalPaid > 0
+            ? Math.min(credit, Math.round(credit * originalCreditApplied / originalPaid * 100) / 100)
+            : 0;
+          const cashRefund = Math.round((credit - creditRestore) * 100) / 100;
+          const refundSources = hasParty && cashRefund > 0
+            ? availableContactCreditSources(returned, kind === "Sales return" ? "Customer" : "Supplier", original!.contactId!)
+                .filter(source => source.tradeId === original!.id)
+                .flatMap(source => source.amount > 0 ? [{ tradeId: source.tradeId, amount: Math.min(cashRefund, source.amount) }] : [])
+            : [];
           let next = canRefund
-            ? recordPayment(returned, {
+            ? cashRefund > 0 && hasParty ? recordPayment(returned, {
+              id: uid(), date: text(f, "date"), kind: kind === "Sales return" ? "Customer" : "Supplier",
+              contactId: original!.contactId, tradeId: "", accountLevel: true,
+              refundSources, amount: -cashRefund, method: text(f, "refundMethod") || "Cash",
+              head: kind === "Sales return" ? "Customer payments" : "Supplier payments",
+              notes: `Automatic refund for return ${returned.returns.slice(s.returns.length).map(entry => entry.number).filter(Boolean).join(", ")}`,
+            }) : cashRefund > 0 ? recordPayment(returned, {
               id: uid(),
               date: text(f, "date"),
               kind: kind === "Sales return" ? "Customer" : "Supplier",
               contactId: original!.contactId,
               tradeId: original!.id,
-              amount: -credit,
+              amount: -cashRefund,
               method: text(f, "refundMethod") || "Cash",
               head: kind === "Sales return" ? "Customer payments" : "Supplier payments",
               notes: `Automatic refund for return ${returned.returns.slice(s.returns.length).map(entry => entry.number).filter(Boolean).join(", ")}`,
-            })
+            }) : returned
             : returned;
+          if (canRefund && creditRestore > 0) {
+            next = recordPayment(next, {
+              id: uid(), date: text(f, "date"), kind: kind === "Sales return" ? "Customer" : "Supplier",
+              contactId: original!.contactId, tradeId: original!.id, amount: -creditRestore,
+              method: "Credit adjustment", head: kind === "Sales return" ? "Customer payments" : "Supplier payments",
+              notes: `Return credit transferred to advance for ${original!.number}`,
+            });
+            next = recordPayment(next, {
+              id: uid(), date: text(f, "date"), kind: kind === "Sales return" ? "Customer" : "Supplier",
+              contactId: original!.contactId, tradeId: "", advance: true, amount: creditRestore,
+              method: "Credit adjustment", head: kind === "Sales return" ? "Customer payments" : "Supplier payments",
+              notes: `Return credit held as advance from ${original!.number}`,
+            });
+          }
           const keepAsAdvance = credit > 0 && hasParty && refundMode === "Keep as advance";
           if (keepAsAdvance) {
             next = recordPayment(next, {
@@ -146,7 +198,7 @@ export function ReturnForm({
           commit(
             next,
             canRefund
-              ? "Return recorded and payment refunded."
+              ? `Return recorded. ${money(cashRefund)} refunded${creditRestore > 0 ? ` and ${money(creditRestore)} restored to available credit` : ""}.`
               : credit > 0 && hasParty && keepAsAdvance
                 ? `Return recorded. ${money(credit)} credit transferred to the party's available advances.`
                 : credit > 0 && hasParty
@@ -258,7 +310,7 @@ export function ReturnForm({
                   <ServerPagination page={productPage.page} pageCount={productPage.pageCount} count={productPage.count} pageSize={productPage.pageSize} setPage={productPage.setPage} />
                 </div></Field>
                 <Field label={`Quantity (${lineUom})`}>
-                  <input data-barcode-quantity={line.productId} type="number" min="0.001" max={lineRemainingQty} step="0.001" required value={line.qty} onChange={(e) => setReturnLines((lines) => lines.map((item) => item.id === line.id ? { ...item, qty: e.target.value } : item))} />
+                  <NumericInput data-barcode-quantity={line.productId} min="0.001" max={lineRemainingQty} step="0.001" required value={line.qty} onChange={(e) => setReturnLines((lines) => lines.map((item) => item.id === line.id ? { ...item, qty: e.target.value } : item))} />
                 </Field>
                 <div className="return-detail">
                   {lineProduct && selectedOriginal ? <>
@@ -286,13 +338,21 @@ export function ReturnForm({
               </GlassSelect>
             </Field>
             {refundMode === "Refund payment" && (
-              <Field label="Refund method">
-                <GlassSelect name="refundMethod" defaultValue="Cash">
-                  <option>Cash</option>
-                  <option>Bank</option>
-                  {(s.financialAccounts || []).filter(a => a.active !== false).map(a => <option key={a.id}>{a.name}</option>)}
-                </GlassSelect>
-              </Field>
+              <>
+                {previewRefund && previewRefund.total > 0 && <div className="field-help payment-advance-help" role="status">
+                  <strong>Refund split before posting</strong>
+                  <div>{money(previewRefund.cash)} returned by the selected method</div>
+                  <div>{money(previewRefund.credit)} restored to available {returnKind === "Sales return" ? "customer" : "supplier"} credit</div>
+                  <div>Total return credit: {money(previewRefund.total)}</div>
+                </div>}
+                <Field label="Refund method for cash portion">
+                  <GlassSelect name="refundMethod" defaultValue="Cash">
+                    <option>Cash</option>
+                    <option>Bank</option>
+                    {(s.financialAccounts || []).filter(a => a.active !== false).map(a => <option key={a.id}>{a.name}</option>)}
+                  </GlassSelect>
+                </Field>
+              </>
             )}
           </>
         )}

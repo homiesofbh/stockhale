@@ -1,15 +1,18 @@
 "use client";
 import { GlassSelect } from "@/components/stockwell/glass-select";
-import { Field } from "@/components/stockwell/ui";
+import { Field, NumericInput} from "@/components/stockwell/ui";
 import {
   balance,
   compareTradeNumbersNewestFirst,
   contactBalance,
+  availableContactCredit,
+  availableContactCreditSources,
   isPosted,
   money,
   unappliedCreditBalance,
   supplierPayableBalance,
   recordPayment,
+  refundContactCredit,
   round,
   today,
   uid,
@@ -18,7 +21,7 @@ import {
 import { financialBalanceSnapshot } from "@/lib/stockwell/operations";
 import type { Dispatch, SetStateAction } from "react";
 import { type FormEvent } from "react";
-import { useState } from "react";
+import { useRecoverableState } from "../ui-state-recovery";
 type Props = {
   submit: (e: FormEvent<HTMLFormElement>, fn: (data: FormData) => void) => void;
   commit: (next: Store, message: string) => void;
@@ -43,15 +46,17 @@ export function PaymentForm({
   setSelectedContact,
   setSelectedTrade,
 }: Props) {
-  const [method, setMethod] = useState("Cash");
-  const [advance, setAdvance] = useState(false);
-  const [forwardCheque, setForwardCheque] = useState(false);
-  const [existingChequeId, setExistingChequeId] = useState("");
-  const [destinationKind, setDestinationKind] = useState<"Supplier" | "Partner">("Supplier");
-  const [destinationId, setDestinationId] = useState("");
-  const [selectedBillIds, setSelectedBillIds] = useState<string[]>([]);
-  const [selectedForwardBillIds, setSelectedForwardBillIds] = useState<string[]>([]);
-  const [supplierAccountLevel, setSupplierAccountLevel] = useState(false);
+  const [method, setMethod] = useRecoverableState("form.payment.method", "Cash");
+  const [advance, setAdvance] = useRecoverableState("form.payment.advance", false);
+  const [forwardCheque, setForwardCheque] = useRecoverableState("form.payment.forward-cheque", false);
+  const [existingChequeId, setExistingChequeId] = useRecoverableState("form.payment.existing-cheque", "");
+  const [destinationKind, setDestinationKind] = useRecoverableState<"Supplier" | "Partner">("form.payment.destination-kind", "Supplier");
+  const [destinationId, setDestinationId] = useRecoverableState("form.payment.destination", "");
+  const [selectedBillIds, setSelectedBillIds] = useRecoverableState<string[]>("form.payment.selected-bills", []);
+  const [selectedForwardBillIds, setSelectedForwardBillIds] = useRecoverableState<string[]>("form.payment.forward-bills", []);
+  const [supplierAccountLevel, setSupplierAccountLevel] = useRecoverableState("form.payment.account-level", false);
+  const [refund, setRefund] = useRecoverableState("form.payment.refund", false);
+  const [refundSourceKey, setRefundSourceKey] = useRecoverableState("form.payment.refund-source", "multiple");
   const receivedCustomerCheques = s.payments.filter((payment) =>
     payment.kind === "Customer" && payment.method === "Cheque" && payment.amount > 0 &&
     (payment.chequeStatus || "pending") === "pending" &&
@@ -72,6 +77,10 @@ export function PaymentForm({
   const supplierRemainingPayable = selectedContactId
     ? supplierPayableBalance(s, selectedContactId)
     : 0;
+  const refundSources = selectedContactId ? availableContactCreditSources(s, contactKind, selectedContactId) : [];
+  const availableRefund = selectedContactId ? availableContactCredit(s, contactKind, selectedContactId) : 0;
+  const selectedRefundSource = refundSourceKey === "multiple" ? undefined : refundSources.find(source => source.tradeId ? `trade:${source.tradeId}` === refundSourceKey : source.advanceId ? `advance:${source.advanceId}` === refundSourceKey : source.accountPaymentId ? `account:${source.accountPaymentId}` === refundSourceKey : source.accountBalance ? "balance" === refundSourceKey : false);
+  const refundLimit = selectedRefundSource?.amount ?? availableRefund;
   const eligibleBills = (paymentKind === "Customer" ? s.invoices : s.purchases)
     .filter(trade => isPosted(trade) && (walkInCustomer ? `walkin:${trade.id}` === selectedContact : trade.contactId === selectedContactId) && balance(s, trade) > 0)
     .slice().sort(compareTradeNumbersNewestFirst);
@@ -90,6 +99,17 @@ export function PaymentForm({
     <form
       onSubmit={(e) =>
         submit(e, (f) => {
+          if (refund) {
+            if (!selectedContactId) throw new Error("Select a saved customer or supplier before refunding credit.");
+            const amount = round(num(f, "amount"));
+            const recorded = refundContactCredit(s, contactKind, selectedContactId, amount, text(f, "method"), text(f, "head"), text(f, "date"), text(f, "notes") || "Credit refund", refundSourceKey, {
+              chequeNumber: text(f, "chequeNumber"), chequeBank: text(f, "chequeBank"), chequeDate: text(f, "chequeDate"),
+            });
+            const snapshot = financialBalanceSnapshot(recorded);
+            const latest = recorded.payments.at(-1)!;
+            commit({ ...recorded, payments: recorded.payments.map(item => item.id === latest.id ? { ...item, balanceAfter: snapshot } : item) }, "Credit refund recorded. Balance updated.");
+            return;
+          }
           if (forwardCheque) {
             const sourcePayment = s.payments.find((payment) => payment.id === existingChequeId);
             if (!sourcePayment || sourcePayment.kind !== "Customer" || sourcePayment.method !== "Cheque" || sourcePayment.amount <= 0 || (sourcePayment.chequeStatus || "pending") !== "pending" || (s.crossCheques || []).some((crossCheque) => crossCheque.sourcePaymentId === sourcePayment.id)) {
@@ -192,6 +212,7 @@ export function PaymentForm({
               setSelectedTrade("");
               setSelectedBillIds([]);
               setAdvance(false);
+              setRefund(false);
               setForwardCheque(false);
               setExistingChequeId("");
               setSupplierAccountLevel(false);
@@ -202,7 +223,7 @@ export function PaymentForm({
           </GlassSelect>
         </Field>
         {!forwardCheque && <Field label={`${paymentKind} (required)`}>
-          <GlassSelect searchable searchPlaceholder={`Search ${paymentKind.toLowerCase()}s…`}
+          <GlassSelect searchable searchRecoveryKey={`payment-contact-${paymentKind}`} searchPlaceholder={`Search ${paymentKind.toLowerCase()}s…`}
             value={selectedContact}
             aria-required={true}
             onValueChange={(e) => {
@@ -210,6 +231,7 @@ export function PaymentForm({
               setSelectedTrade("");
               setSelectedBillIds([]);
               setAdvance(false);
+              setRefund(false);
               setSupplierAccountLevel(false);
             }}
           >
@@ -228,7 +250,7 @@ export function PaymentForm({
         {forwardCheque ? <>
           <Field label="Received customer cheque">
             <div>
-              <GlassSelect name="existingCheque" searchable searchPlaceholder="Search cheque number or customer…" required value={existingChequeId} onValueChange={value => { setExistingChequeId(value); setSelectedForwardBillIds([]); }}>
+              <GlassSelect name="existingCheque" searchable searchRecoveryKey="payment-existing-cheque" searchPlaceholder="Search cheque number or customer…" required value={existingChequeId} onValueChange={value => { setExistingChequeId(value); setSelectedForwardBillIds([]); }}>
                 <option value="">Select received cheque</option>
                 {receivedCustomerCheques.map((payment) => <option key={payment.id} value={payment.id}>
                   {payment.chequeNumber} · {payment.chequeBank} · {money(Math.abs(payment.amount))} · {s.customers.find(c => c.id === payment.contactId)?.name || "Walk-in customer"}
@@ -243,13 +265,24 @@ export function PaymentForm({
           <label className="checkbox-row payment-advance-toggle"><input type="checkbox" checked={advance} onChange={e => { setAdvance(e.target.checked); setSupplierAccountLevel(false); setSelectedBillIds([]); setSelectedTrade(""); }} /> Supplier advance (prepayment beyond current payable)</label>
           <label className="checkbox-row payment-advance-toggle"><input type="checkbox" checked={supplierAccountLevel} onChange={e => { setSupplierAccountLevel(e.target.checked); setSelectedBillIds([]); setAdvance(false); setSelectedTrade(""); }} /> Record on supplier account without allocating to bills</label>
         </>}
+        {!!selectedContactId && availableRefund > 0 && <label className="checkbox-row payment-advance-toggle"><input type="checkbox" checked={refund} onChange={e => { setRefund(e.target.checked); setAdvance(false); setSupplierAccountLevel(false); setSelectedBillIds([]); setSelectedTrade(""); setRefundSourceKey("multiple"); }} /> Refund available credit ({money(availableRefund)})</label>}
+        {refund && <Field label="Credit source">
+          <GlassSelect value={refundSourceKey} onValueChange={setRefundSourceKey}>
+            <option value="multiple">Use available sources ({money(availableRefund)})</option>
+            {refundSources.map(source => {
+              const key = source.tradeId ? `trade:${source.tradeId}` : source.advanceId ? `advance:${source.advanceId}` : source.accountPaymentId ? `account:${source.accountPaymentId}` : "balance";
+              const label = source.tradeId ? `Bill ${source.reference}` : source.reference;
+              return <option key={key} value={key}>{label} · {money(source.amount)}</option>;
+            })}
+          </GlassSelect>
+        </Field>}
         {paymentKind === "Customer" && customerLedgerPayment && <label className="checkbox-row payment-advance-toggle"><input type="checkbox" checked={advance} onChange={e => { setAdvance(e.target.checked); setSelectedBillIds([]); setSelectedTrade(""); }} /> Customer advance (not linked to a bill)</label>}
         {advance && <p className="field-help payment-advance-help">
           {paymentKind === "Supplier"
             ? "A supplier advance is money paid now. It reduces cash or bank and appears as a credit on the supplier ledger until matched to a purchase."
             : "A customer advance is money received now. It increases cash or bank and appears as a credit on the customer ledger until matched to a sale."}
         </p>}
-        {!forwardCheque && !advance && !supplierAccountLevel && <div className="payment-bill-picker">
+        {!forwardCheque && !refund && !advance && !supplierAccountLevel && <div className="payment-bill-picker">
           <span className="field-label">Unpaid or partially paid bills · select one or more</span>
           {!eligibleBills.length ? <p className="field-help">No unpaid bills are available for this contact.</p> : eligibleBills.map(trade => <label className="checkbox-row" key={trade.id}>
             <input type="checkbox" checked={selectedBillIds.includes(trade.id)} onChange={event => setSelectedBillIds(current => event.target.checked ? [...current, trade.id] : current.filter(id => id !== trade.id))} />
@@ -257,7 +290,7 @@ export function PaymentForm({
           </label>)}
           {!!selectedBillIds.length && <p className="field-help">Selected bill balances: {money(selectedBillTotal)}. The payment is allocated in the order shown.</p>}
         </div>}
-        {paymentKind === "Supplier" && !advance && (
+        {paymentKind === "Supplier" && !advance && !refund && (
           <div className="payment-balance-summary" aria-live="polite">
             <div>
               <span>{supplierRemainingPayable < 0 ? "Supplier credit to collect" : "Remaining payable for this supplier"}</span>
@@ -275,7 +308,7 @@ export function PaymentForm({
             This contact has {money(negativeAdvanceTotal)} in older advances recorded with a negative sign. New advances are validated as positive amounts; review and correct these legacy entries before relying on the balance.
           </p>
         )}
-        {customerLedgerPayment && !advance && (
+        {customerLedgerPayment && !advance && !refund && (
           <div className="payment-balance-summary" aria-live="polite">
             <div><span>Customer ledger balance</span><strong>{money(Math.abs(contactBalance(s, "Customer", selectedContactId)))} {contactBalance(s, "Customer", selectedContactId) < 0 ? "net credit" : "net due"}</strong></div>
           </div>
@@ -286,8 +319,8 @@ export function PaymentForm({
             {unappliedForContact > 0 && <div><span>Unapplied credits</span><strong>{money(unappliedForContact)}</strong></div>}
           </div>
         )}
-        <Field label={paymentKind === "Supplier" ? "Amount to settle (PKR)" : "Amount (PKR)"}>
-          <input name="amount" type="number" step="0.01" min="0.01" max={paymentKind === "Supplier" && !advance && supplierAccountLevel ? Math.abs(supplierRemainingPayable) : !advance && !supplierAccountLevel ? customerRemainingForPayment : undefined} disabled={!advance && !supplierAccountLevel && customerRemainingForPayment === 0 || paymentKind === "Supplier" && supplierAccountLevel && (!selectedContactId || supplierRemainingPayable === 0)} required />
+        <Field label={refund ? "Refund amount (PKR)" : paymentKind === "Supplier" ? "Amount to settle (PKR)" : "Amount (PKR)"}>
+          <NumericInput name="amount" step="0.01" min="0.01" max={refund ? refundLimit : paymentKind === "Supplier" && !advance && supplierAccountLevel ? Math.abs(supplierRemainingPayable) : !advance && !supplierAccountLevel ? customerRemainingForPayment : undefined} disabled={refund ? refundLimit === 0 : !advance && !supplierAccountLevel && customerRemainingForPayment === 0 || paymentKind === "Supplier" && supplierAccountLevel && (!selectedContactId || supplierRemainingPayable === 0)} required />
         </Field>
         <Field label="Date">
           <input type="date" name="date" required defaultValue={today()} />
@@ -339,6 +372,8 @@ export function PaymentForm({
       <p className="form-hint">
         {forwardCheque
           ? "Select a received pending customer cheque. Its customer, cheque details, and amount are reused; no duplicate payment is created."
+          : refund
+            ? "Choose a credit source and record the refund. Cheque refunds remain pending until cleared in Payments."
           : paymentKind === "Customer" && advance
             ? "This payment is recorded on the customer's account without reducing an individual bill."
           : paymentKind === "Customer"
@@ -348,7 +383,7 @@ export function PaymentForm({
             : "Selecting a return credit records a customer refund or money received back from a supplier. Enter a positive amount; Sialkot Fabrics applies the correct direction. Cheque payments stay pending until marked cleared in Payments."}
       </p>
       <div className="form-foot">
-        <button className="primary">{forwardCheque ? "Submit existing cheque" : "Record payment"}</button>
+        <button className="primary">{forwardCheque ? "Submit existing cheque" : refund ? "Record credit refund" : "Record payment"}</button>
       </div>
     </form>
   );

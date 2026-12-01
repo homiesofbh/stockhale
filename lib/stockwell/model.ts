@@ -38,6 +38,8 @@ export type Contact = {
   openingBalance?: number;
   openingBalanceDate?: string;
 };
+export type Employee = { id: string; name: string; jobTitle: string; phone: string; mobile: string; address: string; hireDate?: string; monthlySalary: number; machineId: string; active: boolean; notes: string };
+export type Holiday = { id: string; date: string; name: string; notes: string };
 export type Line = {
   productId: string;
   unit?: string;
@@ -131,6 +133,8 @@ export type Payment = {
   advanceApplication?: boolean;
   sourceAdvanceId?: string;
   accountLevel?: boolean;
+  reversalOfCorrectionId?: string;
+  refundSources?: { tradeId?: string; advanceId?: string; accountPaymentId?: string; accountBalance?: boolean; amount: number }[];
   amount: number;
   method: string;
   financialAccountId?: string;
@@ -142,6 +146,7 @@ export type Payment = {
   chequeStatus?: "pending" | "cleared" | "bounced" | "cancelled";
   clearedDate?: string;
 };
+export type ContactCreditSource = { tradeId?: string; advanceId?: string; accountPaymentId?: string; accountBalance?: boolean; amount: number; reference: string };
 export type CrossCheque = {
   id: string;
   sourcePaymentId: string;
@@ -259,6 +264,8 @@ export type Store = {
   crossCheques?: CrossCheque[];
   recipes: Recipe[];
   productionRuns: ProductionRun[];
+  employees?: Employee[];
+  holidays?: Holiday[];
 };
 export const today = (date = new Date()) => date.toLocaleDateString("en-CA", { timeZone: "Asia/Karachi" });
 export const isPosted = (t: Trade) => t.status !== "draft" && t.status !== "void";
@@ -341,6 +348,8 @@ export const emptyStore = (): Store => ({
   crossCheques: [],
   recipes: [],
   productionRuns: [],
+  employees: [],
+  holidays: [],
 });
 export function normalizeStore(value: Store): Store {
   const defaults = emptyStore();
@@ -371,7 +380,30 @@ export function normalizeStore(value: Store): Store {
     crossCheques: value.crossCheques || [],
     recipes: value.recipes || [],
     productionRuns,
+    employees: value.employees || [],
+    holidays: value.holidays || [],
   };
+}
+export function saveEmployee(s: Store, input: Employee): Store {
+  const employee = { ...input, name: input.name.trim(), jobTitle: input.jobTitle.trim(), phone: input.phone.trim(), mobile: input.mobile.trim(), address: input.address.trim(), machineId: input.machineId.trim(), notes: input.notes.trim() };
+  assert(!!employee.name, "Enter an employee name.");
+  assert(Number.isFinite(employee.monthlySalary) && employee.monthlySalary >= 0 && round(employee.monthlySalary) === employee.monthlySalary, "Enter a valid monthly salary with no more than two decimals.");
+  assert(!employee.hireDate || validDate(employee.hireDate), "Enter a real calendar date for the employee start date.");
+  assert(!employee.machineId || !s.employees?.some(item => item.id !== employee.id && item.machineId.toLocaleLowerCase() === employee.machineId.toLocaleLowerCase()), "Attendance machine ID must be unique.");
+  const employees = s.employees || [];
+  return { ...s, employees: employees.some(item => item.id === employee.id) ? employees.map(item => item.id === employee.id ? employee : item) : [...employees, employee] };
+}
+export function saveHoliday(s: Store, input: Holiday): Store {
+  const holiday = { ...input, name: input.name.trim(), notes: input.notes.trim() };
+  assert(validDate(holiday.date), "Choose a real calendar date for the holiday.");
+  assert(!!holiday.name, "Enter a holiday name.");
+  assert(!(s.holidays || []).some(item => item.id !== holiday.id && item.date === holiday.date), "A holiday is already saved for that date.");
+  const holidays = s.holidays || [];
+  return { ...s, holidays: holidays.some(item => item.id === holiday.id) ? holidays.map(item => item.id === holiday.id ? holiday : item) : [...holidays, holiday] };
+}
+export function deleteHoliday(s: Store, id: string): Store {
+  assert((s.holidays || []).some(item => item.id === id), "Holiday not found.");
+  return { ...s, holidays: (s.holidays || []).filter(item => item.id !== id) };
 }
 export const stock = (s: Store, id: string) =>
   roundQty(
@@ -448,14 +480,15 @@ export const paid = (s: Store, t: Trade) =>
   );
 // A negative balance is a credit owed back to the customer, or due back from the supplier.
 export const balance = (s: Store, t: Trade) =>
-  isPosted(t) ? round(total(t) - returned(s, t.id) - paid(s, t)) : 0;
+  isPosted(t) ? round(total(t) - returned(s, t.id) - paid(s, t) + s.payments.filter(payment => payment.contactId === t.contactId && payment.amount < 0 && isSettledPayment(payment)).flatMap(payment => payment.refundSources || []).filter(source => source.tradeId === t.id).reduce((sum, source) => sum + source.amount, 0)) : 0;
 /** Settled advances and supplier account payments not matched to individual bills. */
-export const unappliedAdvanceBalance = (s: Store, kind: "Customer" | "Supplier", id: string) => round(availableAdvancePayments(s, kind, id).reduce((sum, item) => sum + item.amount, 0));
-export const availableAdvancePayments = (s: Store, kind: "Customer" | "Supplier", id: string) =>
+export const unappliedAdvanceBalance = (s: Store, kind: "Customer" | "Supplier", id: string) => round(availableAdvancePayments(s, kind, id, false).reduce((sum, item) => sum + item.amount, 0));
+export const availableAdvancePayments = (s: Store, kind: "Customer" | "Supplier", id: string, reservePendingRefunds = true) =>
   s.payments.filter(payment => payment.kind === kind && payment.contactId === id && payment.advance && !payment.tradeId && isSettledPayment(payment) && !(s.crossCheques || []).some(cheque => cheque.sourcePaymentId === payment.id))
     .map(payment => {
       const applied = s.payments.filter(item => item.advanceApplication && item.sourceAdvanceId === payment.id && isSettledPayment(item)).reduce((sum, item) => sum + item.amount, 0);
-      return { payment, amount: round(payment.amount - applied) };
+      const refunded = s.payments.filter(item => item.kind === kind && item.contactId === id && item.amount < 0 && (isSettledPayment(item) || reservePendingRefunds && item.method === "Cheque" && (item.chequeStatus || "pending") === "pending")).flatMap(item => item.refundSources || []).filter(source => source.advanceId === payment.id).reduce((sum, source) => sum + source.amount, 0);
+      return { payment, amount: round(payment.amount - applied - refunded) };
     }).filter(item => item.amount > 0);
 export const advanceAppliedToTrade = (s: Store, tradeId: string) => round(s.payments.filter(payment => payment.advanceApplication && payment.tradeId === tradeId && isSettledPayment(payment)).reduce((sum, payment) => sum + payment.amount, 0));
 export const forwardedSupplierChequeBalance = (s: Store, supplierId: string) => round(
@@ -467,7 +500,11 @@ export const forwardedSupplierChequeBalance = (s: Store, supplierId: string) => 
 );
 export const unappliedCreditBalance = (s: Store, kind: "Customer" | "Supplier", id: string) => round(
   unappliedAdvanceBalance(s, kind, id) +
-  s.payments.filter(p => p.kind === kind && p.contactId === id && p.accountLevel && !p.tradeId && isSettledPayment(p)).reduce((sum, p) => sum + p.amount, 0) +
+  s.payments.filter(p => p.kind === kind && p.contactId === id && p.accountLevel && !p.tradeId && !p.reversalOfCorrectionId && isSettledPayment(p)).reduce((sum, p) => {
+    if (p.amount <= 0) return p.refundSources?.length ? sum : sum + p.amount;
+    const refunded = s.payments.filter(refund => refund.kind === kind && refund.contactId === id && refund.amount < 0 && isSettledPayment(refund)).flatMap(refund => refund.refundSources || []).filter(source => source.accountPaymentId === p.id).reduce((amount, source) => amount + source.amount, 0);
+    return sum + Math.max(0, p.amount - refunded);
+  }, 0) +
   (kind === "Supplier" ? forwardedSupplierChequeBalance(s, id) : 0),
 );
 export const contactBalance = (
@@ -479,8 +516,42 @@ export const contactBalance = (
     (kind === "Customer" ? s.invoices : s.purchases)
       .filter((t) => t.contactId === id)
       .reduce((n, t) => n + balance(s, t), 0),
-  ) + (() => { const contact = s[kind === "Customer" ? "customers" : "suppliers"].find(c => c.id === id); return contact?.openingBalanceDate && contact.openingBalanceDate > today() ? 0 : contact?.openingBalance || 0; })()
+  ) + (() => { const contact = s[kind === "Customer" ? "customers" : "suppliers"].find(c => c.id === id); const opening = contact?.openingBalanceDate && contact.openingBalanceDate > today() ? 0 : contact?.openingBalance || 0; const refunded = s.payments.filter(payment => payment.kind === kind && payment.contactId === id && payment.amount < 0 && isSettledPayment(payment)).flatMap(payment => payment.refundSources || []).filter(source => source.accountBalance).reduce((sum, source) => sum + source.amount, 0); return opening + refunded; })()
     - unappliedCreditBalance(s, kind, id);
+const contactCreditSourceKey = (source: Pick<ContactCreditSource, "tradeId" | "advanceId" | "accountPaymentId" | "accountBalance">) => source.tradeId ? `trade:${source.tradeId}` : source.advanceId ? `advance:${source.advanceId}` : source.accountPaymentId ? `account:${source.accountPaymentId}` : source.accountBalance ? "balance" : "invalid";
+const refundedSourceAmount = (s: Store, kind: "Customer" | "Supplier", id: string, source: Pick<ContactCreditSource, "tradeId" | "advanceId" | "accountPaymentId" | "accountBalance">, includePending = true) => round(s.payments.filter(payment => payment.kind === kind && payment.contactId === id && payment.amount < 0 && (isSettledPayment(payment) || includePending && payment.method === "Cheque" && (payment.chequeStatus || "pending") === "pending")).flatMap(payment => payment.refundSources || []).filter(item => contactCreditSourceKey(item) === contactCreditSourceKey(source)).reduce((sum, item) => sum + item.amount, 0));
+const pendingRefundSourceAmount = (s: Store, kind: "Customer" | "Supplier", id: string, source: Pick<ContactCreditSource, "tradeId" | "advanceId" | "accountPaymentId" | "accountBalance">) => round(refundedSourceAmount(s, kind, id, source) - refundedSourceAmount(s, kind, id, source, false));
+/** Credit that can currently be refunded, tied to its bill, advance, account payment, or opening balance. */
+export const availableContactCreditSources = (s: Store, kind: "Customer" | "Supplier", id: string): ContactCreditSource[] => {
+  if (!id) return [];
+  const trades = (kind === "Customer" ? s.invoices : s.purchases).filter(trade => trade.contactId === id && isPosted(trade) && balance(s, trade) < 0).map(trade => ({ tradeId: trade.id, amount: round(Math.max(0, -balance(s, trade) - pendingRefundSourceAmount(s, kind, id, { tradeId: trade.id }))), reference: trade.number }));
+  const accountCredits = s.payments.filter(payment => payment.kind === kind && payment.contactId === id && payment.accountLevel && !payment.tradeId && payment.amount > 0 && isSettledPayment(payment)).map(payment => ({ accountPaymentId: payment.id, amount: round(Math.max(0, payment.amount - refundedSourceAmount(s, kind, id, { accountPaymentId: payment.id }))), reference: payment.notes || "Account credit" })).filter(source => source.amount > 0);
+  const advances = availableAdvancePayments(s, kind, id).map(({ payment, amount }) => ({ advanceId: payment.id, amount, reference: payment.notes || "Advance" }));
+  const contact = s[kind === "Customer" ? "customers" : "suppliers"].find(item => item.id === id);
+  const opening = contact?.openingBalanceDate && contact.openingBalanceDate > today() ? 0 : contact?.openingBalance || 0;
+  const openingCredit = round(Math.max(0, -opening - pendingRefundSourceAmount(s, kind, id, { accountBalance: true })));
+  const candidates: ContactCreditSource[] = [...trades, ...accountCredits, ...advances, ...(openingCredit > 0 ? [{ accountBalance: true, amount: openingCredit, reference: "Opening account credit" }] : [])];
+  const pendingRefunds = round(s.payments.filter(payment => payment.kind === kind && payment.contactId === id && payment.amount < 0 && payment.method === "Cheque" && (payment.chequeStatus || "pending") === "pending").flatMap(payment => payment.refundSources || []).reduce((sum, source) => sum + source.amount, 0));
+  let remaining = Math.max(0, round(-contactBalance(s, kind, id) - pendingRefunds));
+  return candidates.flatMap(source => {
+    const amount = round(Math.min(remaining, source.amount));
+    remaining = round(remaining - amount);
+    return amount > 0 ? [{ ...source, amount }] : [];
+  });
+};
+export const availableContactCredit = (s: Store, kind: "Customer" | "Supplier", id: string) => round(availableContactCreditSources(s, kind, id).reduce((sum, source) => sum + source.amount, 0));
+export function refundContactCredit(s: Store, kind: "Customer" | "Supplier", id: string, amount: number, method: string, head: string, date = today(), notes = "Credit refund", sourceKey = "multiple", cheque?: Pick<Payment, "chequeNumber" | "chequeBank" | "chequeDate">) {
+  assert(Number.isFinite(amount) && amount > 0 && round(amount) === amount, "Enter a valid positive refund amount.");
+  const candidates = availableContactCreditSources(s, kind, id).filter(source => sourceKey === "multiple" || contactCreditSourceKey(source) === sourceKey);
+  let remaining = amount;
+  const refundSources = candidates.flatMap(({ reference: _reference, ...source }) => {
+    const portion = round(Math.min(remaining, source.amount));
+    remaining = round(remaining - portion);
+    return portion > 0 ? [{ ...source, amount: portion }] : [];
+  });
+  assert(remaining === 0, "The selected credit source no longer has enough available balance. Refresh and try again.");
+  return recordPayment(s, { id: uid(), date, kind, contactId: id, tradeId: "", accountLevel: true, amount: -amount, method, head, notes, refundSources, ...cheque });
+}
 export const supplierPayableBalance = (s: Store, supplierId: string) => {
   const balance = contactBalance(s, "Supplier", supplierId);
   const pending = s.payments.filter(p => p.kind === "Supplier" && p.contactId === supplierId && p.method === "Cheque" && (p.chequeStatus || "pending") === "pending" && !p.clearedDate);
@@ -754,7 +825,42 @@ export function recordPayment(s: Store, p: Payment): Store {
     (t) => t.id === p.tradeId && t.contactId === p.contactId,
   );
   requireOpenDate(s, p.date);
+  if (p.reversalOfCorrectionId) {
+    const correction = (s.corrections || []).find(item => item.id === p.reversalOfCorrectionId);
+    assert(!!correction && correction.after.status === "void" && correction.before.contactId === p.contactId &&
+      (correction.kind === "Sale" ? p.kind === "Customer" : p.kind === "Supplier"), "Choose a matching paid-bill reversal settlement.");
+    const settlement = correction!.settlement;
+    if (p.advance) {
+      assert(p.method === "Credit adjustment" && settlement?.advancePaymentId === p.id && settlement.retainedAmount === p.amount && p.amount > 0,
+        "Retained reversal credit must match its paid-bill correction.");
+      return { ...s, payments: [...s.payments, { ...p, createdAt: Date.now() }] };
+    }
+    assert(!!settlement && !!p.accountLevel && p.amount < 0 && settlement.disposition === "refunded" && settlement.refundPaymentId === p.id &&
+      Math.abs(p.amount) === settlement.refundAmount && settlement.date === p.date && settlement.method === p.method &&
+      (p.method === "Cash" || p.method === "Bank" || (s.financialAccounts || []).some(account => account.id === p.financialAccountId && account.name === p.method && account.active !== false)),
+      "Refund must match the amount, date, and account recorded on its paid-bill reversal.");
+    return { ...s, payments: [...s.payments, { ...p, createdAt: Date.now() }] };
+  }
   if (p.accountLevel) {
+    if (p.amount < 0 && p.refundSources?.length) {
+      const contacts = p.kind === "Customer" ? s.customers : s.suppliers;
+      assert(!p.advance && !p.tradeId && !!p.contactId && contacts.some(contact => contact.id === p.contactId), `Select a saved ${p.kind.toLowerCase()} account for this credit refund.`);
+      assert(Number.isFinite(p.amount) && round(p.amount) === p.amount && round(p.refundSources.reduce((sum, source) => sum + source.amount, 0)) === Math.abs(p.amount), "Refund source allocations must equal the refund amount.");
+      const keys = p.refundSources.map(source => [source.tradeId, source.advanceId, source.accountPaymentId, source.accountBalance ? "balance" : undefined].filter(Boolean));
+      assert(keys.every(key => key.length === 1) && new Set(keys.map(key => key[0])).size === keys.length, "Each refund source must be selected once.");
+      for (const source of p.refundSources) {
+        assert(Number.isFinite(source.amount) && source.amount > 0 && round(source.amount) === source.amount, "Refund source amounts must be positive and use up to two decimals.");
+        const available = availableContactCreditSources(s, p.kind, p.contactId).find(item => contactCreditSourceKey(item) === contactCreditSourceKey(source));
+        assert(source.amount <= (available?.amount || 0), "The selected credit source no longer has enough available balance. Refresh and try again.");
+      }
+      assert(s.heads.includes(p.head), "Choose an existing account head from the list.");
+      assert(p.method === "Cash" || p.method === "Bank" || p.method === "Cheque" || (s.financialAccounts || []).some(account => account.name === p.method && account.active !== false), "Choose Cash, Bank, Cheque, or an active payment account from the list.");
+      if (p.method === "Cheque") {
+        assert(!!p.chequeNumber?.trim() && !!p.chequeBank?.trim() && !!p.chequeDate, "Enter the cheque number, bank, and expected clearance date.");
+        p.chequeStatus = "pending";
+      }
+      return { ...s, payments: [...s.payments, { ...p, financialAccountId: paymentAccountId(s, p.method), createdAt: Date.now() }] };
+    }
     assert(p.kind === "Supplier" && !p.advance && !p.tradeId && !!p.contactId && s.suppliers.some(supplier => supplier.id === p.contactId), "Select a supplier account for this payment.");
     assert(Number.isFinite(p.amount) && p.amount !== 0 && round(p.amount) === p.amount, "Enter a valid supplier account payment amount.");
     const remaining = supplierPayableBalance(s, p.contactId);
@@ -781,7 +887,12 @@ export function recordPayment(s: Store, p: Payment): Store {
     assert(!p.tradeId && !!p.contactId, "Select a customer or supplier for the advance payment.");
     assert(Number.isFinite(p.amount) && p.amount >= 0.01 && round(p.amount) === p.amount, "Advance payment must be greater than zero.");
     assert(s.heads.includes(p.head), "Select a valid account head.");
-    assert(p.method === "Cash" || p.method === "Bank" || p.method === "Cheque" || (s.financialAccounts || []).some(a => a.name === p.method && a.active !== false), "Select a valid payment method.");
+    const heldReturnCredit = p.method === "Credit adjustment" && p.notes.startsWith("Return credit held as advance from ") && s.payments.some(payment => {
+      const linkedTrade = (p.kind === "Customer" ? s.invoices : s.purchases).find(trade => trade.id === payment.tradeId);
+      return payment.method === "Credit adjustment" && payment.amount === -p.amount && payment.kind === p.kind && payment.contactId === p.contactId &&
+        payment.date === p.date && !!linkedTrade && payment.notes.startsWith("Return credit transferred to advance for ") && balance(s, linkedTrade) <= 0;
+    });
+    assert(p.method === "Cash" || p.method === "Bank" || p.method === "Cheque" || (s.financialAccounts || []).some(a => a.name === p.method && a.active !== false) || heldReturnCredit, "Select a valid payment method.");
     if (p.method === "Cheque") {
       assert(!!p.chequeNumber?.trim() && !!p.chequeBank?.trim() && !!p.chequeDate, "Enter the cheque number, bank, and expected clearance date.");
       p.chequeStatus = "pending";
@@ -823,8 +934,10 @@ export function recordPayment(s: Store, p: Payment): Store {
     "Payment or credit settlement exceeds the remaining balance.",
   );
   assert(s.heads.includes(p.head), "Select a valid account head.");
+  const returnCreditTransfer = p.method === "Credit adjustment" && p.amount < 0 && !!t && due < 0 && p.amount >= due &&
+    s.returns.some(entry => entry.tradeId === t.id && entry.date === p.date) && p.notes.startsWith("Return credit transferred to advance for ");
   assert(
-    p.method === "Cash" || p.method === "Bank" || p.method === "Cheque" || (s.financialAccounts || []).some((account) => account.name === p.method && account.active !== false),
+    p.method === "Cash" || p.method === "Bank" || p.method === "Cheque" || (s.financialAccounts || []).some((account) => account.name === p.method && account.active !== false) || returnCreditTransfer,
     "Select a valid payment method.",
   );
   if (p.method === "Cheque") {
@@ -1022,7 +1135,8 @@ export function financialRows(s: Store): FinancialRow[] {
     const settlements = p.method === "Cheque" ? chequeSettlements(s, p) : [{ date: p.date, amount: p.amount, accountId: p.financialAccountId, status: "paid" }];
     const forwarded = p.method === "Cheque" && (s.crossCheques || []).some(c => c.sourcePaymentId === p.id);
     const tradeList = p.kind === "Customer" ? s.invoices : s.purchases;
-    const allocations = p.allocations?.length ? p.allocations.map(allocation => ({ reference: tradeList.find(trade => trade.id === allocation.tradeId)?.number || "", amount: allocation.amount })) : [{ reference: tradeList.find(trade => trade.id === p.tradeId)?.number || (p.accountLevel ? "Supplier account payment" : ""), amount: p.amount }];
+    const reversal = p.reversalOfCorrectionId ? s.corrections?.find(correction => correction.id === p.reversalOfCorrectionId) : undefined;
+    const allocations = p.allocations?.length ? p.allocations.map(allocation => ({ reference: tradeList.find(trade => trade.id === allocation.tradeId)?.number || "", amount: allocation.amount })) : [{ reference: reversal ? tradeList.find(trade => trade.id === reversal.tradeId)?.number || "Paid-bill reversal" : tradeList.find(trade => trade.id === p.tradeId)?.number || (p.accountLevel ? `${p.kind} account payment` : ""), amount: p.amount }];
     settlements.forEach(entry => allocations.forEach(allocation => {
       const amount = p.allocations?.length ? entry.amount * allocation.amount / p.amount : entry.amount;
       push(entry.date, allocation.reference, `${p.kind} payment${entry.status === "bounced" ? " reversal" : ""}`, p.head,
@@ -1044,8 +1158,9 @@ export function financialRows(s: Store): FinancialRow[] {
     const sign = c.kind === "Sale" ? 1 : -1;
     const oldTotal = total(c.before), newTotal = isPosted(c.after) ? total(c.after) : 0;
     const newPaid = isPosted(c.after) ? c.after.paid : 0;
-    if (c.before.head === c.after.head) push(c.date, c.before.number, "Bill correction", c.after.head, c.after.method, (newTotal - oldTotal) * sign, (newPaid - c.before.paid) * sign, c.after.contactId, c.after.financialAccountId);
-    else { push(c.date, c.before.number, "Bill correction reversal", c.before.head, c.before.method, -oldTotal * sign, -c.before.paid * sign, c.before.contactId, c.before.financialAccountId); push(c.date, c.after.number, "Bill correction", c.after.head, c.after.method, newTotal * sign, newPaid * sign, c.after.contactId, c.after.financialAccountId); }
+    const oldPaid = c.settlement && c.settlement.disposition !== "incorrect" ? 0 : c.before.paid;
+    if (c.before.head === c.after.head) push(c.date, c.before.number, "Bill correction", c.after.head, c.after.method, (newTotal - oldTotal) * sign, (newPaid - oldPaid) * sign, c.after.contactId, c.after.financialAccountId);
+    else { push(c.date, c.before.number, "Bill correction reversal", c.before.head, c.before.method, -oldTotal * sign, -oldPaid * sign, c.before.contactId, c.before.financialAccountId); push(c.date, c.after.number, "Bill correction", c.after.head, c.after.method, newTotal * sign, newPaid * sign, c.after.contactId, c.after.financialAccountId); }
   });
   s.returns.forEach((r) =>
     push(

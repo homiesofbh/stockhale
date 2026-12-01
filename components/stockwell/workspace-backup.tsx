@@ -5,11 +5,12 @@ import { readRecoveryFile, type RecoveryBackup } from "@/lib/stockwell/recovery"
 import type { Change } from "@/lib/stockwell/workspace";
 import type { Cache } from "@/lib/stockwell/workspace";
 import type { Audit } from "@/lib/stockwell/workspace";
-import { BACKUP_REMINDER, backupDue, backupKey, completeBackup, downloadRecovery, downloadBackup } from "@/lib/stockwell/backup";
+import { BACKUP_REMINDER, backupDue, backupKey, completeBackup, downloadRecovery, downloadBackup, downloadCompleteBackup, readCompleteBackupArchive, restoreBackupAttachments } from "@/lib/stockwell/backup";
 import { Modal } from "./ui";
 
 export function WorkspaceBackup({ cache, settings, action, audit = cache.workspace.audit }: { cache: Cache; settings: boolean; action: (body: unknown) => Promise<any>; audit?: Audit[] }) {
   const [restore, setRestore] = useState<RecoveryBackup | null>(null);
+  const [restoreFiles, setRestoreFiles] = useState<Map<string, Uint8Array>>(new Map());
   const [confirmation, setConfirmation] = useState(""), [reason, setReason] = useState("");
   const [pending, setPending] = useState<{ change: Change; revision: number } | null>(null), [approvalReason, setApprovalReason] = useState("");
   const [points, setPoints] = useState(audit.filter(a => a.action === "Pre-restore safety snapshot"));
@@ -46,9 +47,9 @@ export function WorkspaceBackup({ cache, settings, action, audit = cache.workspa
     setError("");
     setNotice("");
     try {
-      await downloadBackup(cache);
+      await downloadCompleteBackup(cache);
       setDue(false);
-      setNotice("Excel download requested. Check your Downloads folder and keep the file safe.");
+      setNotice("Complete ZIP backup download requested. Keep the ZIP and its attachment files safe.");
       try {
         localStorage.setItem(key, String(Date.now()));
         localStorage.removeItem(`${key}.snooze`);
@@ -59,21 +60,22 @@ export function WorkspaceBackup({ cache, settings, action, audit = cache.workspa
   }
   const controls = <div className="backup-controls">
     <div className="backup-copy">
-      <p>Download all synced business records, team details, and the complete server audit history. The Excel workbook includes a lossless restore snapshot; JSON is also available. Account passwords and sessions are not exported or restored.</p>
+      <p>The complete ZIP includes synced business records, team details, the full server audit history, and uploaded attachment files. Excel and JSON exports remain available. Passwords and sessions are not exported or restored.</p>
       <p>Weekly reminders run while this app is open on this browser. If postponed, we remind you again in one hour until you request a download.</p>
       {cache.queue.length > 0 && <p>Sync {cache.queue.length} pending changes first. If blocked, export pending changes from the sync controls; they stay on this device.</p>}
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="backup-actions">
-      <button className="primary" disabled={busy} onClick={() => void save()}>{busy ? "Preparing Excel…" : "Download all data (.xlsx)"}</button>
+      <button className="primary" disabled={busy || !!cache.queue.length} onClick={() => void save()}>{busy ? "Preparing complete backup…" : "Download full backup (.zip)"}</button>
+      <button className="secondary-button" disabled={busy} onClick={async () => { setBusy(true); setError(""); try { await downloadBackup(cache); setNotice("Excel data export download requested. It does not include attachment files."); } catch (e) { setError(e instanceof Error ? e.message : "The export could not be prepared."); } finally { setBusy(false); } }}>Download Excel data (.xlsx)</button>
       <button className="secondary-button" disabled={busy || !!cache.queue.length} onClick={async () => { setBusy(true); setError(""); try { downloadRecovery(await completeBackup(cache)); setNotice("Restorable JSON backup download requested."); } catch (e) { setError(e instanceof Error ? e.message : "Backup failed."); } finally { setBusy(false); } }}>Download restorable JSON</button>
     </div>
   </div>;
   return <>
     {settings && <div className="backup-settings-shell"><section className="panel backup-panel"><div className="backup-panel-head"><div><h2>Excel export & weekly backup</h2><p>Keep a complete, restorable copy of your workspace.</p></div><span className="backup-status">Weekly</span></div>{controls}{notice && <p className="backup-notice" role="status">{notice}</p>}</section>
-    {settings && <section className="panel"><h2>Validated restore</h2><p>Review a backup before restoring. Restoring replaces business records, retains audit history, and saves the current records as a recovery point. Team permissions and login accounts remain unchanged.</p>
-      <label className="field mb-2"><span>Choose a JSON or new Excel backup</span><input type="file" accept=".json,.xlsx" disabled={busy} onChange={async e => { const file = e.target.files?.[0]; setRestore(null); setConfirmation(""); setError(""); if (!file) return; setBusy(true); try { setRestore(await readRecoveryFile(file, cache.workspace.id)); } catch (err) { setError(err instanceof Error ? err.message : "Invalid backup."); } finally { setBusy(false); } }} /></label>
-      {restore && <form onSubmit={async e => { e.preventDefault(); setBusy(true); setError(""); try { await action({ action: "restore", revision: cache.revision, backup: restore, confirmation, reason }); setRestore(null); setNotice("Backup restored. Previous records retained in a recovery point."); } catch (err) { setError(err instanceof Error ? err.message : "Restore failed."); } finally { setBusy(false); } }}>
+    {settings && <section className="panel"><h2>Validated restore</h2><p>Review a backup before restoring. Restoring replaces business records, retains audit history, and saves the current records as a recovery point. Full ZIP backups also restore uploaded attachment files. Team permissions and login accounts remain unchanged.</p>
+      <label className="field mb-2"><span>Choose a JSON, Excel, or full ZIP backup</span><input type="file" accept=".json,.xlsx,.zip" disabled={busy} onChange={async e => { const file = e.target.files?.[0]; setRestore(null); setRestoreFiles(new Map()); setConfirmation(""); setError(""); if (!file) return; setBusy(true); try { const parsed = /\.zip$/i.test(file.name) ? await readCompleteBackupArchive(file, cache.workspace.id) : { backup: await readRecoveryFile(file, cache.workspace.id), files: new Map<string, Uint8Array>() }; setRestore(parsed.backup); setRestoreFiles(parsed.files); } catch (err) { setError(err instanceof Error ? err.message : "Invalid backup."); } finally { setBusy(false); } }} /></label>
+      {restore && <form onSubmit={async e => { e.preventDefault(); setBusy(true); setError(""); try { if (restore.attachments) await restoreBackupAttachments(restore, restoreFiles); await action({ action: "restore", revision: cache.revision, backup: restore, confirmation, reason }); setRestore(null); setRestoreFiles(new Map()); setNotice("Backup restored. Previous records retained in a recovery point."); } catch (err) { setError(err instanceof Error ? err.message : "Restore failed."); } finally { setBusy(false); } }}>
         <p>Backup from {restore.exportedAt} · revision {restore.revision} · {restore.store.invoices.length} bills · {restore.store.purchases.length} purchases · {restore.audit.length} audit events.</p>
         <label className="field"><span>Type workspace name: {cache.workspace.name}</span><input value={confirmation} onChange={e => setConfirmation(e.target.value)} required /></label><label className="field"><span>Restore reason</span><textarea value={reason} onChange={e => setReason(e.target.value)} maxLength={2000} required /></label><button className="primary" disabled={busy || !!cache.queue.length || confirmation !== cache.workspace.name || !reason.trim()}>Restore reviewed backup</button>
       </form>}

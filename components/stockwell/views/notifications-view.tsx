@@ -4,11 +4,12 @@ import { GlassSelect } from "@/components/stockwell/glass-select";
 import { ServerPagination, Table } from "@/components/stockwell/ui";
 import { useWorkspace } from "@/lib/stockwell/use-workspace";
 import type { Workspace } from "@/lib/stockwell/workspace";
-import { getFirstRecordTarget } from "@/lib/stockwell/audit-target";
+import { getChangedRecordIdentities, getFirstRecordTarget, getRecordTargets } from "@/lib/stockwell/audit-target";
+import { activityRecordSummary } from "@/lib/stockwell/notification-format";
 import { X } from "lucide-react";
 import type { Dispatch, RefObject, SetStateAction } from "react";
-import { useState } from "react";
 import { useServerCollection } from "@/lib/stockwell/use-server-collection";
+import { useRecoverableState } from "../ui-state-recovery";
 type Props = {
   workspace: ReturnType<typeof useWorkspace>;
   account: Workspace;
@@ -25,10 +26,10 @@ export function NotificationsView({
   notificationReturn,
   openRecord,
 }: Props) {
-  const [actorFilter, setActorFilter] = useState("All users");
-  const [moduleFilter, setModuleFilter] = useState("All modules");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [actorFilter, setActorFilter] = useRecoverableState("notifications.actor-filter", "All users");
+  const [moduleFilter, setModuleFilter] = useRecoverableState("notifications.module-filter", "All modules");
+  const [from, setFrom] = useRecoverableState("notifications.from", "");
+  const [to, setTo] = useRecoverableState("notifications.to", "");
   const activity = useServerCollection<Workspace["audit"][number]>({ collection: "activityLog", actor: actorFilter === "All users" ? "" : actorFilter, moduleFilter: moduleFilter === "All modules" ? "" : moduleFilter, from, to, pageSize: 25 });
   const actors = (activity.meta?.actors as string[] | undefined) || [];
   const modules = (activity.meta?.modules as string[] | undefined) || [];
@@ -68,16 +69,36 @@ export function NotificationsView({
       </div>
       <Table
         headers={["Who", "Module", "Action", "When", "Email"]}
-        rows={entries.map((a) => [
+        rows={entries.map((a) => {
+          const openableTargets = getRecordTargets(a.records, a.module);
+          const changedRecords = getChangedRecordIdentities(a.records).flatMap(identity => {
+            const collection = (account.store as unknown as Record<string, Record<string, unknown>[]>)[identity.collection];
+            const record = collection?.find(candidate => candidate.id === identity.id);
+            const target = openableTargets.find(item => item.collection === identity.collection && item.id === identity.id);
+            return record ? [{ ...identity, target, record }] : [];
+          });
+          return [
           a.actor,
           a.module,
-          <div><span>{a.action} {a.module in descriptions && <button className="link" onClick={() => setModule(a.module as Module)}>View module</button>}</span>{getFirstRecordTarget(a.records, a.module) && <button className="link" onClick={() => openRecord(a)}>Open {getFirstRecordTarget(a.records, a.module)!.label}</button>}<details><summary>View record changes</summary><pre className="audit-details">{a.records.length > 12000 ? `${a.records.slice(0, 12000)}… (details truncated)` : a.records}</pre></details></div>,
+          <div><span>{a.action} {a.module in descriptions && <button className="link" onClick={() => setModule(a.module as Module)}>View module</button>}</span>
+            {changedRecords.map(target => {
+              const displayId = String(target.record.number || target.record.name || `ID ${target.id.slice(0, 8)}`);
+              const summary = activityRecordSummary(target.record, account.store);
+              return target.target
+                ? <button type="button" key={`${target.collection}:${target.id}`} className="link" onClick={() => openRecord({ ...a, records: `${target.collection}: updated ${target.id} (current record)` })}>
+                    Open {target.label}: {displayId}{summary && <small>{summary}</small>}
+                  </button>
+                : <small key={`${target.collection}:${target.id}`}>{target.label}: {displayId}{summary && <> · {summary}</>}</small>;
+            })}
+            {!changedRecords.length && getFirstRecordTarget(a.records, a.module) && <button className="link" onClick={() => openRecord(a)}>Open {getFirstRecordTarget(a.records, a.module)!.label}</button>}
+            <details><summary>View record changes</summary><pre className="audit-details">{a.records.length > 12000 ? `${a.records.slice(0, 12000)}… (details truncated)` : a.records}</pre></details>
+          </div>,
           <div key={a.id}>
             {new Date(a.occurredAt).toLocaleString()}
             <small>Synced {new Date(a.receivedAt).toLocaleString()}</small>
           </div>,
           a.emailStatus,
-        ])}
+        ]; })}
       />
       {activity.error && <p className="form-error" role="alert">{activity.error}</p>}
       <ServerPagination page={activity.page} pageCount={activity.pageCount} count={activity.count} pageSize={activity.pageSize} setPage={activity.setPage} />

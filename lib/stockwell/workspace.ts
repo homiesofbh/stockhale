@@ -2,7 +2,7 @@ import { validateOperations, type ValidationContext } from "./operation-validati
 import { validateBanks } from "./bank-vouchers";
 import { validateJournals } from "./journals";
 import { validateAccounts } from "./accounts";
-import { normalizeStore, type Store } from "./model";
+import { normalizeStore, type FinancialRow, type Store } from "./model";
 
 /* ==========================================================================
  * 1. MODULES & PERMISSIONS
@@ -25,7 +25,31 @@ export const modules = [
   "Reports",
   "Closing",
   "Production",
+  "Employees",
+  "Vouchers",
 ] as const;
+
+/** Keep the cross-module financial register within each member's existing data permissions. */
+export function canViewFinancialRow(row: FinancialRow, store: Store, canAccess: (module: string) => boolean) {
+  const type = row.type.toLowerCase();
+  if (type.includes("return") || type === "damage") return canAccess("Returns & Damage");
+  if (row.type.startsWith("Sale")) return canAccess("Sales") || canAccess("Billing");
+  if (row.type.startsWith("Purchase")) return canAccess("Purchases");
+  if (row.type === "Bill correction" || row.type === "Bill correction reversal") {
+    const purchase = store.purchases.some(trade => trade.number === row.reference);
+    return purchase ? canAccess("Purchases") : canAccess("Sales") || canAccess("Billing");
+  }
+  if (row.type === "Expense") return canAccess("Expenses");
+  if (type.includes("payment")) {
+    if (row.type.startsWith("Customer")) return canAccess("Payments") || canAccess("Billing");
+    if (row.type.startsWith("Supplier")) return canAccess("Payments") || canAccess("Purchases");
+    return canAccess("Payments");
+  }
+  if (row.type.startsWith("Partner")) return canAccess("Payments");
+  if (row.type.startsWith("Journal")) return canAccess("Accounts Heads");
+  if (row.type.startsWith("Bank")) return canAccess("Payments");
+  return canAccess("Accounts Heads");
+}
 
 export type Member = {
   id: string;
@@ -43,7 +67,7 @@ export type Member = {
  * - Unknown module names are always denied.
  */
 export function canAccessModule(member: Member, module: string) {
-  if (module === "Settings" || module === "Notifications") return member.role === "owner";
+  if (module === "Settings" || module === "Notifications" || module === "Employees") return member.role === "owner";
   return modules.includes(module as (typeof modules)[number]) &&
     (member.role === "owner" || member.modules.includes(module));
 }
@@ -179,9 +203,14 @@ export function prepareSyncChange(before: Store, change: Change, context: Valida
   // before validation. This also handles clients that submit a colliding
   // reference directly instead of first receiving a revision-mismatch and
   // running client-side queue recovery.
+  const incoming = normalizeStore(change.store);
+  if (context.actor.role !== "owner") {
+    incoming.employees = before.employees || [];
+    incoming.holidays = before.holidays || [];
+  }
   const store = resolveTradeReferenceCollisions(
     normalizeStore(before),
-    normalizeStore(change.store),
+    incoming,
   );
   const records = verifyChange(normalizeStore(before), store, change.module, context);
   const renumbered = (["invoices", "purchases"] as const).flatMap(key =>
@@ -231,6 +260,8 @@ export const collectionModules: Record<string, string[]> = {
   crossCheques: ["Payments"],
   recipes: ["Production"],
   productionRuns: ["Production"],
+  employees: ["Employees"],
+  holidays: ["Employees"],
 };
 
 /** Collection name -> friendly label used in error messages. */
@@ -262,6 +293,8 @@ export const recordCollectionLabels: Record<string, string> = {
   partnerNames: "partner names",
   recipes: "production recipes",
   productionRuns: "production runs",
+  employees: "employees",
+  holidays: "holidays",
 };
 
 /* ==========================================================================

@@ -1,6 +1,6 @@
 "use client";
 import { GlassSelect } from "@/components/stockwell/glass-select";
-import { Field } from "@/components/stockwell/ui";
+import { Field, NumericInput} from "@/components/stockwell/ui";
 import { adjustStock, stock, today, type Store } from "@/lib/stockwell/model";
 import { type FormEvent } from "react";
 type Props = {
@@ -43,7 +43,7 @@ export function AdjustmentForm({ submit, commit, s, text, num }: Props) {
           <input type="date" name="date" required defaultValue={today()} />
         </Field>
         <Field label="Quantity change (+ in / − out)">
-          <input type="number" name="qty" step="0.001" required />
+          <NumericInput name="qty" step="0.001" required />
         </Field>
         <Field label="Reason">
           <input name="reason" required />

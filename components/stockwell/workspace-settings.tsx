@@ -7,6 +7,7 @@ import { orderedUnits, type Store } from "@/lib/stockwell/model";
 import { WorkspaceBackup } from "@/components/stockwell/workspace-backup";
 import { workspaceRequest } from "@/lib/stockwell/workspace-request";
 import type { Audit } from "@/lib/stockwell/workspace";
+import { useRecoverableState } from "./ui-state-recovery";
 
 const TIME_ZONES = Intl.supportedValuesOf("timeZone");
 
@@ -23,8 +24,8 @@ export function WorkspaceSettings({
   store: Store;
   commitStore: (store: Store) => void;
 }) {
-  const [name, setName] = useState(workspace.name),
-    [image, setImage] = useState(workspace.image),
+  const [name, setName] = useRecoverableState("settings.workspace-name", workspace.name),
+    [image, setImage] = useRecoverableState<string | undefined>("settings.workspace-image", workspace.image),
     [timeZone, setTimeZone] = useState(workspace.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"),
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
@@ -32,7 +33,7 @@ export function WorkspaceSettings({
     [busy, setBusy] = useState(false),
     [copied, setCopied] = useState(false);
   const inviteInput = useRef<HTMLInputElement>(null);
-  const [unitName, setUnitName] = useState("");
+  const [unitName, setUnitName] = useRecoverableState("settings.unit-name", "");
   const [timeZoneSearch, setTimeZoneSearch] = useState("");
   const [timeZonePickerOpen, setTimeZonePickerOpen] = useState(false);
   const [members, setMembers] = useState(workspace.members);
@@ -216,7 +217,7 @@ export function WorkspaceSettings({
               <input type="email" name="email" required />
             </label>
             <div className="permission-grid">
-              {modules.filter((m) => m !== "Closing" && (m !== "Production" || workspace.businessType === "manufacturer")).map((m) => (
+              {modules.filter((m) => m !== "Closing" && m !== "Employees" && (m !== "Production" || workspace.businessType === "manufacturer")).map((m) => (
                 <label key={m}>
                   <input type="checkbox" name="modules" value={m} />
                   {m}

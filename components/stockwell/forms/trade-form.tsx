@@ -1,7 +1,7 @@
 "use client";
 import { BarcodeInput } from "@/components/stockwell/barcode-input";
 import { GlassSelect } from "@/components/stockwell/glass-select";
-import { Field, Modal, Table } from "@/components/stockwell/ui";
+import { Field, Modal, Table, NumericInput} from "@/components/stockwell/ui";
 import { ServerPagination } from "@/components/stockwell/ui";
 import { matchesProductQuery } from "@/lib/stockwell/record-selectors";
 import { ProductForm } from "./product-form";
@@ -34,6 +34,7 @@ import type { Dispatch, RefObject, SetStateAction } from "react";
 import { useEffect, useState, type FormEvent } from "react";
 import { uploadAndSaveAttachment } from "@/lib/stockwell/attachment-client";
 import { useServerCollection } from "@/lib/stockwell/use-server-collection";
+import { useRecoverableState } from "../ui-state-recovery";
 const searchableContactText = (contact: Contact) => {
   const text = [contact.name, contact.company, contact.phone, contact.mobile, contact.email]
     .filter(Boolean)
@@ -117,29 +118,29 @@ export function TradeForm({
   addProduct,
   saveProductCategory,
 }: Props) {
-  const [contact, setContact] = useState("");
-  const [contactQuery, setContactQuery] = useState("");
-  const [productQuery, setProductQuery] = useState("");
-  const [productCategory, setProductCategory] = useState("");
-  const [productColor, setProductColor] = useState("");
-  const [productGsm, setProductGsm] = useState("");
-  const [productUnit, setProductUnit] = useState("");
+  const [contact, setContact] = useRecoverableState("form.trade.contact", "");
+  const [contactQuery, setContactQuery] = useRecoverableState("form.trade.contact-query", "");
+  const [productQuery, setProductQuery] = useRecoverableState("form.trade.product-query", "");
+  const [productCategory, setProductCategory] = useRecoverableState("form.trade.product-category", "");
+  const [productColor, setProductColor] = useRecoverableState("form.trade.product-color", "");
+  const [productGsm, setProductGsm] = useRecoverableState("form.trade.product-gsm", "");
+  const [productUnit, setProductUnit] = useRecoverableState("form.trade.product-unit", "");
   const [savingProduct, setSavingProduct] = useState(false);
   const [workingStore, setWorkingStore] = useState(s);
   const contactPage = useServerCollection<any>({ collection: modal === "Purchase" ? "suppliers" : "customers", module: modal === "Purchase" ? "Suppliers" : "Customers", query: contactQuery, pageSize: 12 });
   useEffect(() => { setWorkingStore(current => current.products.length > s.products.length ? current : s); }, [s]);
-  const [addingProduct, setAddingProduct] = useState(false);
+  const [addingProduct, setAddingProduct] = useRecoverableState("form.trade.adding-product", false);
   const [productError, setProductError] = useState("");
-  const [method, setMethod] = useState("Cash");
-  const [paidAmount, setPaidAmount] = useState(billTotal);
-  const [applyAdvance, setApplyAdvance] = useState(false);
-  const [addingSupplier, setAddingSupplier] = useState(false);
+  const [method, setMethod] = useRecoverableState("form.trade.method", "Cash");
+  const [paidAmount, setPaidAmount] = useRecoverableState("form.trade.paid-amount", billTotal);
+  const [applyAdvance, setApplyAdvance] = useRecoverableState("form.trade.apply-advance", false);
+  const [addingSupplier, setAddingSupplier] = useRecoverableState("form.trade.adding-supplier", false);
   const [supplierError, setSupplierError] = useState("");
-  const [supplier, setSupplier] = useState({ name: "", phone: "", email: "", address: "" });
-  const [addingCustomer, setAddingCustomer] = useState(false);
+  const [supplier, setSupplier] = useRecoverableState("form.trade.supplier", { name: "", phone: "", email: "", address: "" });
+  const [addingCustomer, setAddingCustomer] = useRecoverableState("form.trade.adding-customer", false);
   const [customerError, setCustomerError] = useState("");
-  const [customerKind, setCustomerKind] = useState<"Walk-in customer" | "Company">("Walk-in customer");
-  const [customer, setCustomer] = useState({ name: "", company: "", phone: "", mobile: "", address: "", email: "" });
+  const [customerKind, setCustomerKind] = useRecoverableState<"Walk-in customer" | "Company">("form.trade.customer-kind", "Walk-in customer");
+  const [customer, setCustomer] = useRecoverableState("form.trade.customer", { name: "", company: "", phone: "", mobile: "", address: "", email: "" });
   const contacts = modal === "Purchase" ? s.suppliers : s.customers;
   const contactSearch = contactQuery.trim().toLowerCase();
   const matchingContacts = contactPage.records;
@@ -390,11 +391,10 @@ export function TradeForm({
                   </small>
                 </>,
                 product?.color || "—",
-                <input
+                <NumericInput
                   aria-label={`Quantity for ${pName(l.productId)}`}
                   data-barcode-quantity={l.productId}
                   className="trade-quantity-input"
-                  type="number"
                   min={wholeQuantity ? 1 : 0.5}
                   step={wholeQuantity ? 1 : 0.001}
                   required
@@ -408,10 +408,9 @@ export function TradeForm({
                   }
                 />,
                 <GlassSelect aria-label={`UOM for ${pName(l.productId)}`} value={unit} onValueChange={(value) => setLines(lines.map((x, n) => n === i ? { ...x, unit: value } : x))}>{units.map(unit => <option key={unit}>{unit}</option>)}</GlassSelect>,
-                <input aria-label={`Number of rolls for ${pName(l.productId)}`} type="number" min="0" step="1" placeholder="Rolls" value={l.packageCount ?? ""} onChange={(e) => setLines(lines.map((x, n) => n === i ? { ...x, packageCount: e.target.value ? Number(e.target.value) : undefined } : x))} />,
-                <input
+                <NumericInput aria-label={`Number of rolls for ${pName(l.productId)}`} min="0" step="1" placeholder="Rolls" value={l.packageCount ?? ""} onChange={(e) => setLines(lines.map((x, n) => n === i ? { ...x, packageCount: e.target.value ? Number(e.target.value) : undefined } : x))} />,
+                <NumericInput
                   aria-label={`Price for ${pName(l.productId)}`}
-                  type="number"
                   min="1"
                   step="0.01"
                   required
@@ -434,9 +433,8 @@ export function TradeForm({
                     )
                   }
                 />,
-                <input
+                <NumericInput
                   aria-label={`Line discount for ${pName(l.productId)}`}
-                  type="number"
                   min="0"
                   max={l.qty * l.price}
                   step="0.01"
@@ -468,8 +466,7 @@ export function TradeForm({
         </Field>
         {modal === "Purchase" && <Field label="Supplier bill copy (PDF/JPG/PNG/WEBP, max 5 MB)"><input name="attachment" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" /></Field>}
         <Field label="Discount amount (PKR)">
-          <input
-            type="number"
+          <NumericInput
             min="0"
             max={Math.max(0, subtotal({ lines }) - lines.reduce((n, l) => n + (l.discount || 0), 0))}
             step="0.01"
@@ -479,8 +476,7 @@ export function TradeForm({
           />
         </Field>
         <Field label="Tax (%)">
-          <input
-            type="number"
+          <NumericInput
             min="0"
             max="100"
             step="0.01"
@@ -490,9 +486,8 @@ export function TradeForm({
           />
         </Field>
         <Field label={method === "Cheque" ? "Cheque amount (PKR)" : "Amount paid (PKR)"}>
-          <input
+          <NumericInput
             name="paid"
-            type="number"
             min="0"
             step="0.01"
             value={paidAmount}

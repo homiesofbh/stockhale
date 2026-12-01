@@ -1,5 +1,7 @@
 "use client";
 import { Modal, ServerPagination, Table } from "@/components/stockwell/ui";
+import type { TableSort } from "@/components/stockwell/ui";
+import { GlassSelect } from "@/components/stockwell/glass-select";
 import {
   contactBalance,
   money,
@@ -14,6 +16,7 @@ import { useState } from "react";
 import { useServerCollection } from "@/lib/stockwell/use-server-collection";
 import type { ReportData } from "@/lib/stockwell/reports";
 import { useEffect } from "react";
+import { useRecoverableState } from "../ui-state-recovery";
 type Props = {
   module: "Suppliers" | "Customers";
   s: Store;
@@ -22,6 +25,10 @@ type Props = {
   setEditContact: Dispatch<SetStateAction<Contact | null>>;
   open: (name: string) => void;
   detailContact: Contact | null;
+  detailTab: "history" | "ledger";
+  setDetailTab: Dispatch<SetStateAction<"history" | "ledger">>;
+  canRecordPayment: boolean;
+  recordPayment?: (contact: Contact, kind: "Customer" | "Supplier") => void;
   basicHeaders: string[];
   tradeRows: (list: Trade[], supplier?: boolean) => (string | JSX.Element)[][];
 };
@@ -36,13 +43,17 @@ export function ContactsView({
   setEditContact,
   open,
   detailContact,
+  detailTab,
+  setDetailTab,
+  canRecordPayment,
+  recordPayment,
   basicHeaders,
   tradeRows,
 }: Props) {
-  const [detailTab, setDetailTab] = useState<"history" | "ledger">("history");
   const [exporting, setExporting] = useState(false);
+  const [sort, setSort] = useRecoverableState<TableSort>(`contacts.${module}.sort`, { column: "name", direction: "asc" });
   const detailKind = module === "Suppliers" ? "Supplier" : "Customer";
-  const result = useServerCollection<Contact>({ collection: module === "Suppliers" ? "suppliers" : "customers", query, pageSize: 24 });
+  const result = useServerCollection<Contact>({ collection: module === "Suppliers" ? "suppliers" : "customers", query, sortBy: sort?.column, sortDirection: sort?.direction, pageSize: 24 });
   const contacts = result.records;
   const tradePage = useServerCollection<Trade>({ collection: module === "Suppliers" ? "purchases" : "invoices", module: module === "Suppliers" ? "Inventory" : "Billing", contactId: detailContact?.id || "", pageSize: 15, enabled: !!detailContact && detailTab === "history" });
   const paymentPage = useServerCollection<any>({ collection: "payments", module: "Payments", contactId: detailContact?.id || "", pageSize: 15, enabled: !!detailContact && detailTab === "history" });
@@ -104,6 +115,7 @@ export function ContactsView({
       <div className="contact-overview" aria-label={`${module} overview`}>
         <div><span>{module === "Customers" ? "Customer accounts" : "Supplier accounts"}</span><strong>{result.count.toLocaleString("en-PK")}</strong><small>matching this search</small></div>
       </div>
+      <div className="toolbar" aria-label={`${module} sorting`}><label className="field"><span>Sort contacts by</span><GlassSelect aria-label="Sort contacts by" value={sort?.column || "name"} onValueChange={column => setSort({ column, direction: sort?.direction || "asc" })}><option value="name">Name</option><option value="company">Company</option><option value="phone">Phone</option></GlassSelect></label><button type="button" className="secondary-button" onClick={() => setSort(current => ({ column: current?.column || "name", direction: current?.direction === "asc" ? "desc" : "asc" }))}>{sort?.direction === "desc" ? "Descending" : "Ascending"}</button></div>
       {result.error && <p className="form-error" role="alert">{result.error}</p>}
       {contacts.length ? <section className="contact-card-grid" aria-label={`${module} directory`} aria-busy={result.loading}>
         {contacts.map((c) => {
@@ -179,7 +191,7 @@ export function ContactsView({
           </> : <>
             <div className="section-head">
               <div><h3>{module === "Customers" ? "Customer ledger" : "Supplier ledger"}</h3><p>All invoices, returns, payments, and the running balance for this contact.</p></div>
-              <button className="secondary-button" onClick={() => void downloadLedger()} disabled={exporting}><FileSpreadsheet size={16} /> {exporting ? "Preparing Excel…" : "Download Excel"}</button>
+              <div className="form-foot">{detailKind === "Customer" && <button className="secondary-button" disabled={!canRecordPayment} title={!canRecordPayment ? "Payments access is required to record a receipt." : undefined} onClick={() => recordPayment?.(detailContact, detailKind)}>Record receipt</button>}{detailKind === "Supplier" && <button className="secondary-button" disabled={!canRecordPayment} title={!canRecordPayment ? "Payments access is required to record a payment." : undefined} onClick={() => recordPayment?.(detailContact, detailKind)}>Record payment</button>}<button className="secondary-button" onClick={() => void downloadLedger()} disabled={exporting}><FileSpreadsheet size={16} /> {exporting ? "Preparing Excel…" : "Download Excel"}</button></div>
             </div>
             <div className="contact-table-scroll">
               {ledgerError && <p className="form-error" role="alert">{ledgerError}</p>}

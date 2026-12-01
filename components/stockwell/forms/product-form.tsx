@@ -1,7 +1,7 @@
 "use client";
 import { GlassSelect } from "@/components/stockwell/glass-select";
 import { BarcodeInput } from "@/components/stockwell/barcode-input";
-import { Field, ServerPagination } from "@/components/stockwell/ui";
+import { Field, ServerPagination, NumericInput} from "@/components/stockwell/ui";
 import {
   saveProduct,
   availableUnits,
@@ -12,6 +12,7 @@ import {
 import type { Dispatch, SetStateAction } from "react";
 import { useState, type FormEvent } from "react";
 import { useServerCollection } from "@/lib/stockwell/use-server-collection";
+import { useRecoverableState } from "../ui-state-recovery";
 type Props = {
   submit: (e: FormEvent<HTMLFormElement>, fn: (data: FormData) => void | Promise<void>) => void;
   editProduct: Product | null;
@@ -33,17 +34,17 @@ export function ProductForm({
   setModal,
 }: Props) {
   const defaultUnits = availableUnits(s.units, s.products.map(product => product.unit));
-  const [unit, setUnit] = useState(editProduct?.unit || "piece");
-  const [customUnit, setCustomUnit] = useState("");
-  const [barcode, setBarcode] = useState(editProduct?.barcode || "");
-  const [category, setCategory] = useState(editProduct?.category || s.categories[0] || "");
-  const [newCategories, setNewCategories] = useState<string[]>([]);
-  const [addingCategory, setAddingCategory] = useState(false);
-  const [categoryName, setCategoryName] = useState("");
+  const [unit, setUnit] = useRecoverableState("form.product.unit", editProduct?.unit || "piece");
+  const [customUnit, setCustomUnit] = useRecoverableState("form.product.custom-unit", "");
+  const [barcode, setBarcode] = useRecoverableState("form.product.barcode", editProduct?.barcode || "");
+  const [category, setCategory] = useRecoverableState("form.product.category", editProduct?.category || s.categories[0] || "");
+  const [newCategories, setNewCategories] = useRecoverableState<string[]>("form.product.new-categories", []);
+  const [addingCategory, setAddingCategory] = useRecoverableState("form.product.adding-category", false);
+  const [categoryName, setCategoryName] = useRecoverableState("form.product.category-name", "");
   const [categoryError, setCategoryError] = useState("");
   const categories = [...s.categories, ...newCategories.filter(name => !s.categories.some(existing => existing.toLowerCase() === name.toLowerCase()))];
-  const [parentQuery, setParentQuery] = useState("");
-  const [parentId, setParentId] = useState(editProduct?.variantOf || "");
+  const [parentQuery, setParentQuery] = useRecoverableState("form.product.parent-query", "");
+  const [parentId, setParentId] = useRecoverableState("form.product.parent", editProduct?.variantOf || "");
   const productsPage = useServerCollection<Product>({ collection: "products", query: parentQuery, pageSize: 25 });
   const selectedParent = s.products.find(product => product.id === parentId);
   const parentOptions = productsPage.records.filter(product => product.id !== editProduct?.id);
@@ -144,7 +145,7 @@ export function ProductForm({
         {unitLocked && <p className="field-help form-wide">This unit is used by a saved recipe or production record, so it cannot be changed. Create a new product if the measurement unit needs to change.</p>}
         {isCustomUnit && <Field label="Custom UOM"><input name="customUnit" value={customUnit} onChange={(e) => setCustomUnit(e.target.value)} placeholder="e.g. roll, set, bundle" maxLength={40} required /></Field>}
         <Field label="Colour (optional)"><input name="color" maxLength={80} defaultValue={editProduct?.color || ""} /></Field>
-        <Field label="GSM (optional)"><input name="gsm" type="number" min="0" step="0.01" defaultValue={editProduct?.gsm ?? ""} /></Field>
+        <Field label="GSM (optional)"><NumericInput name="gsm" min="0" step="0.01" defaultValue={editProduct?.gsm ?? ""} /></Field>
         <Field label="Packing (optional)"><input name="packing" maxLength={80} defaultValue={editProduct?.packing || ""} placeholder="e.g. 25 kg bag" /></Field>
         <Field label="Location / warehouse (optional)"><input name="store" maxLength={80} defaultValue={editProduct?.store || ""} /></Field>
         <Field label="Size (optional)"><input name="size" maxLength={80} defaultValue={editProduct?.size || ""} /></Field>
@@ -159,9 +160,8 @@ export function ProductForm({
           </div>
         </Field>
         <Field label="Cost price (PKR)">
-          <input
+          <NumericInput
             name="cost"
-            type="number"
             min="0"
             step="0.01"
             required
@@ -169,9 +169,8 @@ export function ProductForm({
           />
         </Field>
         <Field label="Selling price (PKR)">
-          <input
+          <NumericInput
             name="price"
-            type="number"
             min="0"
             step="0.01"
             required
@@ -180,9 +179,8 @@ export function ProductForm({
         </Field>
         <div className={editProduct ? "form-wide" : undefined}>
         <Field label="Low-stock threshold">
-          <input
+          <NumericInput
             name="low"
-            type="number"
             min="0"
             step="0.001"
             required
@@ -191,13 +189,12 @@ export function ProductForm({
         </Field>
         </div>
         <Field label="Maximum stock (optional)">
-          <input name="maximum" type="number" min="0" step="0.001" defaultValue={editProduct?.maximum ?? ""} />
+          <NumericInput name="maximum" min="0" step="0.001" defaultValue={editProduct?.maximum ?? ""} />
         </Field>
         {!editProduct && (
           <Field label="Opening stock">
-            <input
+            <NumericInput
               name="opening"
-              type="number"
               min="0"
               step="0.001"
               defaultValue="0"

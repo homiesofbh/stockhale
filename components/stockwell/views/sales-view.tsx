@@ -1,5 +1,5 @@
 "use client";
-import { Badge, ServerPagination, Stat, Table } from "@/components/stockwell/ui";
+import { Badge, ServerPagination, SortableHeader, Stat, Table, type TableSort } from "@/components/stockwell/ui";
 import { GlassSelect } from "@/components/stockwell/glass-select";
 import {
   money,
@@ -10,9 +10,8 @@ import {
   type Trade,
 } from "@/lib/stockwell/model";
 import type { Dispatch, SetStateAction } from "react";
-import { useState } from "react";
 import { useServerCollection } from "@/lib/stockwell/use-server-collection";
-import { useState as useLocalState } from "react";
+import { useRecoverableState } from "../ui-state-recovery";
 type Props = {
   from: string;
   to: string;
@@ -26,6 +25,7 @@ type Props = {
   preparedBy: (id?: string, name?: string) => string;
   setInvoice: Dispatch<SetStateAction<Trade | null>>;
   setPaper: Dispatch<SetStateAction<"A4" | "80mm" | "58mm">>;
+  openPartyEntries?: (contactId: string) => void;
 };
 export function SalesView({
   from,
@@ -40,11 +40,13 @@ export function SalesView({
   preparedBy,
   setInvoice,
   setPaper,
+  openPartyEntries,
 }: Props) {
-  const [productId, setProductId] = useState("All");
-  const [productQuery, setProductQuery] = useLocalState("");
+  const [productId, setProductId] = useRecoverableState("sales.product-filter", "All");
+  const [productQuery, setProductQuery] = useRecoverableState("sales.product-query", "");
+  const [sort, setSort] = useRecoverableState<TableSort>("sales.sort", null);
   const productPage = useServerCollection<any>({ collection: "products", query: productQuery, pageSize: 15 });
-  const result = useServerCollection<Trade>({ collection: "invoices", module: "Sales", query, from, to, status, paymentMethod, productId: productId === "All" ? "" : productId, pageSize: 20 });
+  const result = useServerCollection<Trade>({ collection: "invoices", module: "Sales", query, from, to, status, paymentMethod, productId: productId === "All" ? "" : productId, sortBy: sort?.column, sortDirection: sort?.direction, pageSize: 20 });
   const selectedInvoices = result.records;
   const selectedLines = selectedInvoices.flatMap(trade => trade.lines.map(line => ({ trade, line })));
   return (
@@ -103,17 +105,8 @@ export function SalesView({
       <section className="card">
         {result.error && <p className="form-error" role="alert">{result.error}</p>}
         <Table
-          headers={[
-            "Date / Invoice",
-            "Prepared by",
-            "Product",
-            "Colour / GSM",
-            "Quantity",
-            "UOM",
-            "Selling price",
-            "Allocated discount",
-            "Line total before tax",
-          ]}
+          headers={[["Date / Invoice", "date"], ["Prepared by", "createdByName"], ["Customer", "contactName"], ["Product", "lineProduct"], ["Colour / GSM", "lineAttributes"], ["Quantity", "lineQty"], ["UOM", "lineUnit"], ["Selling price", "linePrice"], ["Allocated discount", "lineDiscount"], ["Line total before tax", "lineTotal"]].map(([label, key]) => <SortableHeader key={key + label} label={label} column={key} sort={sort} setSort={setSort} />)}
+          headerSortDirections={["date", "createdByName", "contactName", "lineProduct", "lineAttributes", "lineQty", "lineUnit", "linePrice", "lineDiscount", "lineTotal"].map(key => sort?.column === key ? (sort.direction === "asc" ? "ascending" : "descending") : "none")}
           rows={selectedLines.map(({ trade: t, line: l }) => {
               const d = subtotal(t)
                 ? round((t.discount * l.qty * l.price) / subtotal(t))
@@ -124,6 +117,9 @@ export function SalesView({
                   <small><button className="link" onClick={() => { setInvoice(t); setPaper("A4"); }}>{t.number}</button></small>
                 </>,
                 preparedBy(t.createdBy, t.createdByName),
+                t.contactId && openPartyEntries
+                  ? <button type="button" className="link" onClick={() => openPartyEntries(t.contactId!)}>{s.customers.find(contact => contact.id === t.contactId)?.name || "Customer"}</button>
+                  : [t.walkInName, t.walkInCompany].filter(Boolean).join(" · ") || "Walk-in customer",
                 pName(l.productId),
                 (() => { const product = s.products.find(item => item.id === l.productId); return [product?.color, product?.gsm ? `${product.gsm} GSM` : ""].filter(Boolean).join(" · ") || "—"; })(),
                 l.qty,

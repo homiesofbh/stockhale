@@ -2,7 +2,7 @@ import { S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand, List
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { authorize, workspaceRevision, recordAudit } from "@/lib/stockwell/server";
 import { ATTACHMENT_BUCKET, ALLOWED_ATTACHMENT_TYPES, MAX_ATTACHMENT_BYTES, attachmentKey } from "@/lib/stockwell/attachments";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readJsonBody } from "@/lib/stockwell/request-body";
 import { withDatabase, transaction, query } from "@/lib/stockwell/database";
 
@@ -27,11 +27,48 @@ export async function POST(request: Request) {
   try {
     return await withDatabase(async () => {
       const { user } = await authorize(request);
-      const body = await readJsonBody(request, 32_768) as Record<string, any>; policy(body);
+      const body = await readJsonBody(request, 32_768) as Record<string, any>;
       const access = await workspaceRevision(user);
+      if (access.locked) return Response.json({ error: "Your 3-day trial has ended. Choose a plan to continue." }, { status: 402 });
+      if (body?.action === "restore-backup-attachment") {
+        const member = await attachmentMember(access.id, user);
+        if (member.role !== "owner") return Response.json({ error: "Only the workspace owner can restore attachment files." }, { status: 403 });
+        const key = body.key, parts = typeof key === "string" ? key.split("/") : [];
+        if (parts.length !== 4 || parts[0] !== access.id || !["expense", "purchase"].includes(parts[1]) || !parts[2] || parts[2].length > 128 || !/^[0-9a-f-]{36}$/i.test(parts[3]) ||
+          attachmentKey(access.id, parts[1] as "expense" | "purchase", parts[2], parts[3]) !== key || !Number.isInteger(body.size) || body.size <= 0 || body.size > MAX_ATTACHMENT_BYTES ||
+          !(ALLOWED_ATTACHMENT_TYPES as readonly string[]).includes(body.contentType) || !/^[a-f0-9]{64}$/.test(body.sha256))
+          return Response.json({ error: "This backup attachment has invalid workspace, type, size, or integrity details." }, { status: 400 });
+        try {
+          const current = await s3().send(new GetObjectCommand({ Bucket: ATTACHMENT_BUCKET, Key: key }));
+          const bytes = await current.Body?.transformToByteArray();
+          if (!bytes || bytes.length !== body.size || createHash("sha256").update(bytes).digest("hex") !== body.sha256 || current.ContentType !== body.contentType)
+            return Response.json({ error: "An existing attachment at this key differs from the backup. Restore stopped to avoid overwriting it." }, { status: 409 });
+          return Response.json({ exists: true });
+        } catch (error) {
+          const status = (error as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode;
+          if (status !== 404 && (error as { name?: string })?.name !== "NoSuchKey") throw error;
+        }
+        const client = s3();
+        await transaction(async db => {
+          await db.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`stockwell:attachment-quota:${access.id}`]);
+          await db.query("DELETE FROM attachment_upload_reservations WHERE expires <= $1", [Date.now()]);
+          let storedBytes = 0, continuationToken: string | undefined;
+          do {
+            const page = await client.send(new ListObjectsV2Command({ Bucket: ATTACHMENT_BUCKET, Prefix: `${access.id}/`, ContinuationToken: continuationToken }));
+            for (const object of page.Contents || []) storedBytes += object.Size || 0;
+            continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+          } while (continuationToken);
+          const reserved = await db.query("SELECT COALESCE(SUM(size), 0)::bigint AS bytes FROM attachment_upload_reservations WHERE workspace=$1 AND object_key<>$2", [access.id, key]);
+          if (storedBytes + Number(reserved.rows[0].bytes) + body.size > WORKSPACE_ATTACHMENT_QUOTA_BYTES)
+            throw Object.assign(new Error("Workspace attachment storage limit reached (100 MB). Delete an existing attachment before restoring this backup."), { statusCode: 413 });
+          await db.query("INSERT INTO attachment_upload_reservations(workspace, object_key, size, expires) VALUES($1,$2,$3,$4) ON CONFLICT(object_key) DO UPDATE SET size=GREATEST(attachment_upload_reservations.size, EXCLUDED.size), expires=EXCLUDED.expires", [access.id, key, body.size, Date.now() + RESERVATION_TTL_MS]);
+        });
+        const uploadUrl = await getSignedUrl(client, new PutObjectCommand({ Bucket: ATTACHMENT_BUCKET, Key: key, ContentType: body.contentType, ContentLength: body.size, IfNoneMatch: "*" }), { expiresIn: 900 });
+        return Response.json({ uploadUrl, expiresIn: 900 });
+      }
+      policy(body);
       if (typeof body.workspaceId !== "string" || body.workspaceId !== access.id) return Response.json({ error: "The active workspace changed. Select it again before uploading this attachment." }, { status: 409 });
       if (body.actorId !== undefined && body.actorId !== user.id) return Response.json({ error: "Sign in to the workspace member who created this attachment." }, { status: 403 });
-      if (access.locked) return Response.json({ error: "Your 3-day trial has ended. Choose a plan to continue." }, { status: 402 });
       const { modules, role } = await attachmentMember(access.id, user);
       const module = body.recordType === "expense" ? "Expenses" : "Purchases";
       if (!allowed({ role, modules }, module)) return Response.json({ error: "You do not have access to this module." }, { status: 403 });
@@ -77,6 +114,13 @@ export async function GET(request: Request) {
     if (access.locked) return Response.json({ error: "Your 3-day trial has ended. Choose a plan to continue." }, { status: 402 });
     const { role, modules } = await attachmentMember(access.id, user);
     if (!await attachedKey(access.id, key, modules, role)) return Response.json({ error: "You do not have access to this attachment." }, { status: 403 });
+    if (url.searchParams.get("backup") === "1") {
+      if (role !== "owner") return Response.json({ error: "Only the workspace owner can include attachment files in a backup." }, { status: 403 });
+      const object = await s3().send(new GetObjectCommand({ Bucket: ATTACHMENT_BUCKET, Key: key }));
+      if (!object.Body || !Number.isInteger(object.ContentLength) || object.ContentLength! <= 0 || object.ContentLength! > MAX_ATTACHMENT_BYTES || !(ALLOWED_ATTACHMENT_TYPES as readonly string[]).includes(object.ContentType || ""))
+        return Response.json({ error: "An uploaded attachment is missing or has invalid size or type. The complete backup was stopped." }, { status: 409 });
+      return new Response(object.Body.transformToWebStream(), { headers: { "Content-Type": "application/octet-stream", "Content-Length": String(object.ContentLength), "Cache-Control": "no-store" } });
+    }
     const downloadUrl = await getSignedUrl(s3(), new GetObjectCommand({ Bucket: ATTACHMENT_BUCKET, Key: key }), { expiresIn: 900 });
     return Response.json({ downloadUrl, expiresIn: 900 });
   } catch (error) { return Response.json({ error: error instanceof Error ? error.message : "Attachment download unavailable." }, { status: 400 }); }
@@ -102,7 +146,7 @@ async function attachedKey(workspaceId: string, key: string, modules: string[], 
   if (parts.length !== 4 || parts[0] !== workspaceId || !parts.every(Boolean)) return false;
   const { collection, module } = attachmentType(parts[1]);
   if (!collection || (role !== "owner" && !modules.includes(module))) return false;
-  const result = await query("SELECT 1 FROM workspace_records WHERE workspace=$1 AND collection=$2 AND record_id=$3 AND record->'attachments' @> $4::jsonb LIMIT 1", [workspaceId, collection, parts[2], JSON.stringify([{ key }])]);
+  const result = await query("SELECT 1 FROM workspace_records WHERE workspace=$1 AND collection=$2 AND record_id=$3 AND (record->'attachments')::jsonb @> $4::jsonb LIMIT 1", [workspaceId, collection, parts[2], JSON.stringify([{ key }])]);
   return !!result.rowCount;
 }
 async function canDeleteKey(workspaceId: string, key: string, modules: string[], role: string) {

@@ -1,7 +1,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { backupDue, BACKUP_WEEK, createBackupWorkbook } = require(path.join(process.env.STOCKWELL_TEST_DIR, 'backup.js'));
+const { backupDue, BACKUP_WEEK, createBackupWorkbook, createBackupArchive, readBackupArchive, readCompleteBackupArchive } = require(path.join(process.env.STOCKWELL_TEST_DIR, 'backup.js'));
+const { backupChecksum } = require(path.join(process.env.STOCKWELL_TEST_DIR, 'recovery.js'));
 const { emptyStore } = require(process.env.STOCKWELL_MODEL);
 const { Workbook } = require('exceljs');
 
@@ -13,6 +14,33 @@ test('weekly backup stays due after snooze expires and resets after download', (
   assert.equal(backupDue(null, String(now + 1000), now), false);
   assert.equal(backupDue(null, String(now), now), true);
   assert.equal(backupDue('invalid', null, now), true);
+});
+
+test('backup ZIP round-trips binary entries and rejects unsafe paths or corruption', () => {
+  const entries = { 'stockhale-backup.json': new TextEncoder().encode('{"ok":true}'), 'attachments/workspace/expense/e1/attachment-id': new Uint8Array([0, 1, 255, 13, 10]) };
+  const archive = createBackupArchive(entries);
+  const restored = readBackupArchive(archive);
+  for (const name of Object.keys(entries)) assert.deepEqual(restored[name], entries[name]);
+  assert.throws(() => createBackupArchive({ '../outside': new Uint8Array([1]) }), /invalid or oversized/);
+  const broken = archive.slice(); broken[40] ^= 0xff;
+  assert.throws(() => readBackupArchive(broken), /mismatched or out-of-range|incomplete or corrupted/);
+});
+
+test('complete backup ZIP validates its attachment manifest and file hash', async () => {
+  const store = emptyStore(), key = 'test/expense/expense-1/123e4567-e89b-12d3-a456-426614174000';
+  const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+  store.expenses.push({ id: 'expense-1', date: '2026-12-01', category: 'General', head: 'Other expenses', amount: 1, method: 'Cash', notes: '', attachments: [{ id: '123e4567-e89b-12d3-a456-426614174000', key, name: 'proof.png', contentType: 'image/png', size: bytes.length, status: 'uploaded' }] });
+  const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), value => value.toString(16).padStart(2, '0')).join('');
+  const backup = { format: 'stockwell-backup', version: 1, workspaceId: 'test', workspaceName: 'Store', revision: 1, exportedAt: new Date().toISOString(), store, audit: [], attachments: [{ key, size: bytes.length, contentType: 'image/png', sha256: hash }], checksum: '' };
+  backup.checksum = await backupChecksum(backup);
+  const json = new TextEncoder().encode(JSON.stringify(backup));
+  const good = new File([createBackupArchive({ 'stockhale-backup.json': json, [`attachments/${key}`]: bytes })], 'backup.zip');
+  const parsed = await readCompleteBackupArchive(good, 'test');
+  assert.deepEqual(parsed.files.get(key), bytes);
+  assert.equal(parsed.backup.attachments.length, 1);
+  const altered = bytes.slice(); altered[0] ^= 0xff;
+  const bad = new File([createBackupArchive({ 'stockhale-backup.json': json, [`attachments/${key}`]: altered })], 'altered.zip');
+  await assert.rejects(readCompleteBackupArchive(bad, 'test'), /integrity check/);
 });
 
 test('Excel preserves collections, literal strings and a lossless large snapshot', async () => {

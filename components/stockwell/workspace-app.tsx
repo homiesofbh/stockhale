@@ -29,6 +29,7 @@ import {
 import { ChevronRight, Plus, Search, X } from "lucide-react";
 import { descriptions, type Module } from "./navigation";
 import { Badge, Empty, Field, Modal, Table } from "./ui";
+import { clearActiveFormRecovery, clearUiRecoveryPrefix, UiStateRecoveryProvider, useActiveFormRecovery, useRecoverableState } from "./ui-state-recovery";
 import type { InvoicePaper } from "@/lib/stockwell/invoice-pdf";
 import { WorkspaceSettings } from "@/components/stockwell/workspace-settings";
 import { accessibleModule, canAccessModule } from "@/lib/stockwell/workspace";
@@ -62,6 +63,8 @@ import { ReturnsView } from "@/components/stockwell/views/returns-view";
 import { SalesView } from "@/components/stockwell/views/sales-view";
 import { TradeHistoryView } from "@/components/stockwell/views/trade-history-view";
 import { ProductionView } from "@/components/stockwell/views/production-view";
+import { VouchersView } from "@/components/stockwell/views/vouchers-view";
+import { EmployeeSetup } from "@/components/stockwell/employee-setup";
 import { BusinessSetup } from "@/components/stockwell/business-setup";
 import { WorkspaceHeader } from "@/components/stockwell/workspace-header";
 import {
@@ -73,52 +76,54 @@ import { ProductSearch } from "./product-search";
 
 export function WorkspaceApp() {
   const workspace = useWorkspace();
+  const recoveryScope = workspace.cache ? `${workspace.cache.workspace.id}:${workspace.cache.workspace.member.id}` : "stockhale:pending";
   const [s, setS] = useState<Store>(emptyStore);
   const [ready, setReady] = useState(false);
   const [storageError, setStorageError] = useState("");
   const [requestedModule, setModule] = useState<Module>("Dashboard");
   const [routeReady, setRouteReady] = useState(false);
   const [trialExpired, setTrialExpired] = useState(false);
-  const [query, setQuery] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [status, setStatus] = useState("All");
-  const [paymentMethod, setPaymentMethod] = useState("All");
+  const [query, setQuery] = useRecoverableState("app.query", "", recoveryScope);
+  const [from, setFrom] = useRecoverableState("app.from", "", recoveryScope);
+  const [to, setTo] = useRecoverableState("app.to", "", recoveryScope);
+  const [status, setStatus] = useRecoverableState("app.status", "All", recoveryScope);
+  const [paymentMethod, setPaymentMethod] = useRecoverableState("app.payment-method", "All", recoveryScope);
   const profileMenu = useRef<HTMLDetailsElement>(null);
   const notificationReturn = useRef<Module>("Dashboard");
-  const [category, setCategory] = useState("All");
-  const [modal, setModal] = useState("");
+  const [category, setCategory] = useRecoverableState("app.category", "All", recoveryScope);
+  const [modal, setModal] = useRecoverableState("app.modal", "", recoveryScope);
   const [error, setError] = useState("");
   const [attachmentSyncError, setAttachmentSyncError] = useState<{ module?: string; message: string } | null>(null);
   const [returnBackfillError, setReturnBackfillError] = useState("");
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
   const saveLock = useRef(false);
-  const [editProduct, setEditProduct] = useState<Product | null>(null);
-  const [detailProduct, setDetailProduct] = useState<Product | null>(null);
-  const [editContact, setEditContact] = useState<Contact | null>(null);
-  const [editExpense, setEditExpense] = useState<Expense | null>(null);
-  const [detailContact, setDetailContact] = useState<Contact | null>(null);
-  const [invoice, setInvoice] = useState<Trade | null>(null);
+  const [editProduct, setEditProduct] = useRecoverableState<Product | null>("app.edit-product", null, recoveryScope);
+  const [detailProduct, setDetailProduct] = useRecoverableState<Product | null>("app.detail-product", null, recoveryScope);
+  const [editContact, setEditContact] = useRecoverableState<Contact | null>("app.edit-contact", null, recoveryScope);
+  const [editExpense, setEditExpense] = useRecoverableState<Expense | null>("app.edit-expense", null, recoveryScope);
+  const [detailContact, setDetailContact] = useRecoverableState<Contact | null>("app.detail-contact", null, recoveryScope);
+  const [contactDetailTab, setContactDetailTab] = useState<"history" | "ledger">("history");
+  const [invoice, setInvoice] = useRecoverableState<Trade | null>("app.invoice-detail", null, recoveryScope);
   const [paper, setPaper] = useState<InvoicePaper>("A4");
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfError, setPdfError] = useState("");
   const [productSearch, setProductSearch] = useState("");
-  const [dashboardPeriod, setDashboardPeriod] = useState("This month");
-  const [quickProduct, setQuickProduct] = useState("");
-  const [report, setReport] = useState("Billing report");
-  const [reportContact, setReportContact] = useState("");
-  const [reportProduct, setReportProduct] = useState("");
+  const [dashboardPeriod, setDashboardPeriod] = useRecoverableState("app.dashboard-period", "This month", recoveryScope);
+  const [quickProduct, setQuickProduct] = useRecoverableState("app.quick-product", "", recoveryScope);
+  const [report, setReport] = useRecoverableState("app.report", "Billing report", recoveryScope);
+  const [reportContact, setReportContact] = useRecoverableState("app.report-contact", "", recoveryScope);
+  const [reportProduct, setReportProduct] = useRecoverableState("app.report-product", "", recoveryScope);
   const storeRef = useRef(s);
   storeRef.current = s;
-  const [lines, setLines] = useState<Line[]>([]);
+  const [lines, setLines] = useRecoverableState<Line[]>("app.trade-lines", [], recoveryScope);
   const [scan, setScan] = useState("");
-  const [discount, setDiscount] = useState(0);
-  const [tax, setTax] = useState(0);
-  const [paymentKind, setPaymentKind] = useState("Customer");
-  const [selectedContact, setSelectedContact] = useState("");
-  const [returnKind, setReturnKind] = useState("Sales return");
-  const [selectedTrade, setSelectedTrade] = useState("");
+  const [discount, setDiscount] = useRecoverableState("app.trade-discount", 0, recoveryScope);
+  const [tax, setTax] = useRecoverableState("app.trade-tax", 0, recoveryScope);
+  const [paymentKind, setPaymentKind] = useRecoverableState("app.payment-kind", "Customer", recoveryScope);
+  const [selectedContact, setSelectedContact] = useRecoverableState("app.payment-contact", "", recoveryScope);
+  const [returnKind, setReturnKind] = useRecoverableState("app.return-kind", "Sales return", recoveryScope);
+  const [selectedTrade, setSelectedTrade] = useRecoverableState("app.selected-trade", "", recoveryScope);
   const scanInput = useRef<HTMLInputElement>(null);
   const savedRaw = useRef<string | null>(null);
   const returnBackfillAttempt = useRef("");
@@ -226,21 +231,22 @@ export function WorkspaceApp() {
     if (latest && JSON.stringify(latest) !== JSON.stringify(invoice)) setInvoice(latest);
   }, [s, invoice?.id]);
   const account = workspace.cache?.workspace;
+  useActiveFormRecovery(recoveryScope, ready && routeReady && !!account);
   useEffect(() => {
     if (workspace.syncError.includes("plan has expired")) setError("Your plan has expired. Contact the StockHale team for further assistance.");
   }, [workspace.syncError]);
   const canAccess = (name: string) => !!account && (name !== "Production" || account.businessType === "manufacturer") && canAccessModule(account.member, name);
   const module = (account ? (canAccess(requestedModule) ? requestedModule : accessibleModule(account.member, "Dashboard")) : "Dashboard") as Module;
-  const modalModule = useRef<Module | null>(null);
+  const [modalModule, setModalModule] = useRecoverableState<Module | null>("app.modal-module", null, recoveryScope);
   useEffect(() => {
     if (account && !canAccess(requestedModule)) {
       if (module) setModule(module);
       setProductSearch("");
     }
-    if (modalModule.current && !canAccess(modalModule.current)) setModal("");
+    if (modalModule && !canAccess(modalModule)) closeModal();
     if (invoice && !canAccess(invoice.number.startsWith("PUR") ? "Purchases" : "Billing") &&
       (invoice.number.startsWith("PUR") || !canAccess("Sales"))) setInvoice(null);
-  }, [account, requestedModule]);
+  }, [account, requestedModule, modalModule]);
   useEffect(() => {
     if (account?.member.role === "member" && requestedModule === "Dashboard" && canAccessModule(account.member, "Billing")) setModule("Billing");
   }, [account?.member.id, account?.member.role, requestedModule]);
@@ -254,6 +260,13 @@ export function WorkspaceApp() {
     setS(next);
     setNotice(message);
     setError("");
+    clearUiRecoveryPrefix(recoveryScope, "form.");
+    clearActiveFormRecovery(recoveryScope);
+    setModal("");
+  }
+  function closeModal() {
+    clearUiRecoveryPrefix(recoveryScope, "form.");
+    clearActiveFormRecovery(recoveryScope);
     setModal("");
   }
   function commitInline(next: Store, message: string, targetModule = module) {
@@ -269,6 +282,7 @@ export function WorkspaceApp() {
       return;
     }
     if (profileMenu.current) profileMenu.current.open = false;
+    clearActiveFormRecovery(recoveryScope);
     setProductSearch("");
     setPaymentMethod("All");
     setModule(m);
@@ -279,6 +293,21 @@ export function WorkspaceApp() {
     setCategory("All");
     setDetailContact(null);
     setReportContact("");
+  }
+  function openPartyEntries(kind: "Customer" | "Supplier", contactId: string) {
+    const target = kind === "Supplier" ? "Suppliers" : "Customers";
+    if (!canAccess(target)) {
+      setNotice(`${target} access is required to open this account.`);
+      return;
+    }
+    const contact = (kind === "Supplier" ? s.suppliers : s.customers).find(item => item.id === contactId);
+    if (!contact) {
+      setNotice("This account is no longer available in the workspace.");
+      return;
+    }
+    go(target);
+    setContactDetailTab("ledger");
+    setDetailContact(contact);
   }
   function openAuditRecord(event: NonNullable<typeof account>["audit"][number]) {
     if (!account) return;
@@ -321,7 +350,7 @@ export function WorkspaceApp() {
       setQuery(target.id);
       setFrom(""); setTo(""); setStatus("All"); setPaymentMethod("All");
       setError("");
-      modalModule.current = "Inventory";
+      setModalModule("Inventory");
       setModal("Movements");
       return;
     }
@@ -342,8 +371,9 @@ export function WorkspaceApp() {
       return;
     }
     if (target !== module) setModule(target as Module);
+    clearUiRecoveryPrefix(recoveryScope, "form.");
     setError("");
-    modalModule.current = target as Module;
+    setModalModule(target as Module);
     setModal(name);
     setSelectedContact("");
     setSelectedTrade("");
@@ -569,6 +599,7 @@ export function WorkspaceApp() {
     return <div className="trial-lock"><section role="alert"><span className="section-eyebrow">WORKSPACE ACCESS PAUSED</span><h1>Plan expired</h1><p>Your plan has expired. Contact the StockHale team for further assistance.</p><a className="trial-contact" href="mailto:hello@stockhale.app?subject=Renew%20StockHale%20plan">Contact StockHale team</a><button onClick={() => void workspace.signout()}>Sign out</button></section></div>;
   }
   return (
+    <UiStateRecoveryProvider scope={recoveryScope}>
     <>
       <div className="app-shell">
         <WorkspaceHeader
@@ -700,6 +731,7 @@ export function WorkspaceApp() {
                       setLines={setLines}
                       setInvoice={setInvoice}
                       cName={cName}
+                      openPartyEntries={openPartyEntries}
                       paymentStatus={paymentStatus}
                       cash={cash}
                       bank={bank}
@@ -708,7 +740,7 @@ export function WorkspaceApp() {
                     />
                   ) : (
                     <>
-                      {module !== "Closing" && !(["Customers", "Suppliers"] as Module[]).includes(module) && <RecordFilters
+                      {module !== "Closing" && module !== "Employees" && !(["Customers", "Suppliers"] as Module[]).includes(module) && <RecordFilters
                         query={query}
                         setQuery={setQuery}
                         module={module}
@@ -778,6 +810,7 @@ export function WorkspaceApp() {
                           pName={pName}
                           setInvoice={setInvoice}
                           setPaper={setPaper}
+                          openPartyEntries={canAccess("Customers") ? contactId => openPartyEntries("Customer", contactId) : undefined}
                           preparedBy={(id, name) => name || account.members.find(member => member.id === id)?.name || "Not recorded"}
                         />
                       )}
@@ -821,6 +854,8 @@ export function WorkspaceApp() {
                           bank={bank}
                           s={s}
                           cName={cName}
+                          canAccessParty={kind => canAccess(kind === "Supplier" ? "Suppliers" : "Customers")}
+                          openPartyEntries={openPartyEntries}
                           inRange={inRange}
                           matches={matches}
                           commit={commit}
@@ -838,6 +873,17 @@ export function WorkspaceApp() {
                           setEditContact={setEditContact}
                           open={open}
                           detailContact={detailContact}
+                          detailTab={contactDetailTab}
+                          setDetailTab={setContactDetailTab}
+                          canRecordPayment={canAccess("Payments")}
+                          recordPayment={(contact, kind) => {
+                            if (!canAccess("Payments")) return;
+                            open("Payment");
+                            setModalModule("Payments");
+                            setDetailContact(null);
+                            setPaymentKind(kind);
+                            setSelectedContact(contact.id);
+                          }}
                           basicHeaders={basicHeaders}
                           tradeRows={tradeRows}
                         />
@@ -870,10 +916,14 @@ export function WorkspaceApp() {
                           query={query}
                           status={status}
                           paymentMethod={paymentMethod}
+                          openPartyEntries={openPartyEntries}
+                          canAccessParty={kind => canAccess(kind === "Supplier" ? "Suppliers" : "Customers")}
                         />
                       )}
+                      {module === "Vouchers" && <VouchersView s={s} query={query} from={from} to={to} inRange={inRange} matches={matches} canAccess={canAccess} canAccessParty={kind => canAccess(kind === "Supplier" ? "Suppliers" : "Customers")} openPartyEntries={openPartyEntries} openTrade={(trade) => { const target = s.purchases.some(item => item.id === trade.id) ? "Purchases" : "Sales"; if (!canAccess(target)) { setNotice(`You do not have access to ${target.toLowerCase()}.`); return; } setModule(target); setInvoice(trade); setPaper("A4"); }} />}
                       {module === "Closing" && <DailyClosingView s={s} actor={account.member} query={query} commit={commit} reopenWithOwnerPassword={(closingId, reason, password) => workspace.action({ action: "reopen-day", closingId, reason, password })} />}
                       {module === "Production" && account.businessType === "manufacturer" && <ProductionView store={s} actor={account.member} query={query} commit={async (next, message) => { await workspace.commit(next, "Production", message); setS(next); setNotice(message); setError(""); }} />}
+                      {module === "Employees" && account.member.role === "owner" && <EmployeeSetup s={s} commit={async (next, message) => { await workspace.commit(next, "Employees", message); setS(next); setNotice(message); setError(""); }} />}
                     </>
                   )}
                 </div>
@@ -886,7 +936,7 @@ export function WorkspaceApp() {
           </main>
         </div>
       </div>
-      {modal && modalModule.current && canAccess(modalModule.current) && (
+      {modal && modalModule && canAccess(modalModule) && (
         <Modal
           title={
             modal === "Bill"
@@ -900,14 +950,14 @@ export function WorkspaceApp() {
                   ? `${editContact ? "Edit" : "Add"} ${module === "Suppliers" ? "supplier" : "customer"}`
                   : modal
           }
-          close={() => setModal("")}
+          close={closeModal}
         >
           {error && (
             <div className="form-error" role="alert">
               {error}
             </div>
           )}
-          {modal === "Product details" && detailProduct && <ProductDetailView s={s} product={detailProduct} openStockReport={canAccess("Reports") ? () => { setReport("Stock movement report"); setReportProduct(detailProduct.id); setModule("Reports"); setModal(""); } : undefined} />}
+          {modal === "Product details" && detailProduct && <ProductDetailView s={s} product={detailProduct} canAccessParty={kind => canAccess(kind === "Supplier" ? "Suppliers" : "Customers")} openPartyEntries={openPartyEntries} openStockReport={canAccess("Reports") ? () => { setReport("Stock movement report"); setReportProduct(detailProduct.id); setModule("Reports"); closeModal(); } : undefined} />}
           {modal === "Product" && (
             <ProductForm
               commitInline={(next, message) => commitInline(next, message, "Inventory")}
@@ -1060,7 +1110,7 @@ export function WorkspaceApp() {
               commitInline={async (next, message) => commitInline(next, message, "Expenses")}
               actor={account.member}
               expense={modal === "Edit expense" ? editExpense || undefined : undefined}
-              onSaved={() => { setModal(""); setEditExpense(null); }}
+              onSaved={() => { closeModal(); setEditExpense(null); }}
               workspaceId={account.id}
               submit={submit}
               num={num}
@@ -1114,5 +1164,6 @@ export function WorkspaceApp() {
         />
       )}
     </>
+    </UiStateRecoveryProvider>
   );
 }

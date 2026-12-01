@@ -20,7 +20,8 @@ type Props = {
     | "Reports"
     | "Settings"
     | "Notifications"
-    | "Production";
+    | "Production"
+    | "Vouchers";
   status: string;
   setStatus: Dispatch<SetStateAction<string>>;
   paymentMethod: string;

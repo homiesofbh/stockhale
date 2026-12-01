@@ -1,6 +1,7 @@
 "use client";
 
 import { Select } from "@base-ui/react/select";
+import { useRecoverableState } from "./ui-state-recovery";
 import { Check, ChevronDown } from "lucide-react";
 import {
   Children,
@@ -22,6 +23,7 @@ type Props = {
   disabled?: boolean;
   autoFocus?: boolean;
   searchable?: boolean;
+  searchRecoveryKey?: string;
   searchPlaceholder?: string;
   className?: string;
   "aria-label"?: string;
@@ -54,6 +56,7 @@ export function GlassSelect({
   disabled,
   autoFocus,
   searchable = false,
+  searchRecoveryKey = "",
   searchPlaceholder = "Search…",
   className,
   "aria-label": label,
@@ -62,7 +65,8 @@ export function GlassSelect({
   const [portalContainer, setPortalContainer] = useState<HTMLElement | null>(
     null,
   );
-  const [search, setSearch] = useState("");
+  const recoveryName = `combobox.${searchRecoveryKey || id || name || label || "search"}`;
+  const [search, setSearch] = useRecoverableState(recoveryName, "");
   const [open, setOpen] = useState(false);
   const triggerRef = useCallback((node: HTMLButtonElement | null) => {
     if (node) setPortalContainer(node.closest("dialog"));

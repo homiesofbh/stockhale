@@ -2,23 +2,23 @@
 import { DailyClosingView } from "./daily-closing-view";
 import type { Actor } from "@/lib/stockwell/operations";
 import { GlassSelect } from "@/components/stockwell/glass-select";
-import { Badge, Field, ServerPagination, Table } from "@/components/stockwell/ui";
+import { Badge, Field, ServerPagination, Stat, Table } from "@/components/stockwell/ui";
 import { csv } from "@/lib/stockwell/downloads";
-import { type Store } from "@/lib/stockwell/model";
-import { FileText } from "lucide-react";
+import { money, type Store } from "@/lib/stockwell/model";
+import { ArrowDown, ArrowDownUp, ArrowUp, FileText } from "lucide-react";
 import type { Dispatch, SetStateAction } from "react";
 import { useEffect, useState } from "react";
-import type { ReportData } from "@/lib/stockwell/reports";
+import { buildReportPrintHtml, reportPrintSummary, type ReportData } from "@/lib/stockwell/reports";
 import { useServerCollection } from "@/lib/stockwell/use-server-collection";
+import { useRecoverableState } from "../ui-state-recovery";
 
-function printReport(report: string, columns: string[], rows: unknown[][], from: string, to: string) {
+function printReport(report: string, columns: string[], rows: unknown[][], from: string, to: string, filters: string[], summary: { label: string; value: string }[]) {
   const popup = window.open("", "_blank", "width=1100,height=800");
   if (!popup) {
     window.alert("Allow pop-ups to print this report.");
     return;
   }
-  const escape = (value: unknown) => String(value ?? "").replace(/[&<>\"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '\"': "&quot;", "'": "&#39;" })[char]!);
-  popup.document.write(`<!doctype html><html><head><title>${escape(report)} · StockHale</title><style>body{font:13px Arial,sans-serif;color:#222;margin:32px}h1{font-size:22px;margin:0 0 6px}p{color:#555;margin:0 0 20px}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:7px;text-align:left}th{background:#f2f2f2}@media print{body{margin:12mm}}</style></head><body><h1>StockHale · ${escape(report)}</h1><p>${from || to ? `Period: ${escape(from || "—")} to ${escape(to || "—")}` : "All dates"} · Amounts in PKR</p><table><thead><tr>${columns.map((column) => `<th>${escape(column)}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${row.map((value) => `<td>${escape(typeof value === "number" ? value.toLocaleString("en-PK", { maximumFractionDigits: 2 }) : value)}</td>`).join("")}</tr>`).join("")}</tbody></table><script>window.onload=()=>window.print()</script></body></html>`);
+  popup.document.write(buildReportPrintHtml({ report, from, to, filters, columns, rows, summary }));
   popup.document.close();
 }
 
@@ -39,6 +39,8 @@ type Props = {
   query: string;
   status: string;
   paymentMethod: string;
+  openPartyEntries?: (kind: "Customer" | "Supplier", contactId: string) => void;
+  canAccessParty: (kind: "Customer" | "Supplier") => boolean;
   samplePreview?: boolean;
   sampleReportResult?: ReportData;
 };
@@ -56,19 +58,25 @@ export function ReportsView({
   query,
   status,
   paymentMethod,
+  openPartyEntries,
+  canAccessParty,
   samplePreview = false,
   sampleReportResult,
 }: Props) {
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useRecoverableState("reports.page", 1);
+  const [reportSort, setReportSort] = useRecoverableState<{ column: string; direction: "asc" | "desc" } | null>("reports.sort", null);
   const [reportResult, setReportResult] = useState<ReportData & { count: number; page: number; pageSize: number }>(() => sampleReportResult ? { ...sampleReportResult, count: sampleReportResult.rows.length, page: 1, pageSize: 25 } : { columns: [], rows: [], count: 0, page: 1, pageSize: 25 });
+  const reportSummary = samplePreview ? reportPrintSummary(report, reportResult) : reportResult.summary || [];
+  const reportExpenseTotals = reportResult.expenseCategoryTotals || (samplePreview && report === "Expense report" ? reportResult.rows.reduce<Record<string, number>>((totals, row) => { const category = String(row[1] || "Uncategorized"); totals[category] = (totals[category] || 0) + Number(row[3] || 0); return totals; }, {}) : {});
   const [reportError, setReportError] = useState("");
   const [exporting, setExporting] = useState(false);
-  const [reportContactQuery, setReportContactQuery] = useState("");
-  const [reportProductQuery, setReportProductQuery] = useState("");
+  const [reportContactQuery, setReportContactQuery] = useRecoverableState("reports.contact-query", "");
+  const [reportProductQuery, setReportProductQuery] = useRecoverableState("reports.product-query", "");
+  const [expenseCategory, setExpenseCategory] = useRecoverableState("reports.expense-category", "All categories");
   const reportContacts = useServerCollection<any>({ collection: report === "Supplier ledger" ? "suppliers" : "customers", module: report === "Supplier ledger" ? "Suppliers" : "Customers", query: reportContactQuery, pageSize: 10, enabled: ["Customer business report", "Customer ledger", "Supplier ledger"].includes(report) });
   const reportProducts = useServerCollection<any>({ collection: "products", query: reportProductQuery, pageSize: 10, enabled: report === "Stock movement report" || report === "Production ledger" });
-  const makeParams = (all = false) => new URLSearchParams({ report: "1", q: query, from, to, status, paymentMethod, name: report, contact: reportContact, product: reportProduct, manufacturer: manufacturer ? "1" : "0", page: String(page), pageSize: "25", ...(all ? { all: "1" } : {}) });
-  useEffect(() => { setPage(1); }, [query, from, to, status, paymentMethod, report, reportContact, reportProduct]);
+  const makeParams = (all = false) => new URLSearchParams({ report: "1", q: query, from, to, status, paymentMethod, name: report, contact: reportContact, product: reportProduct, category: expenseCategory, manufacturer: manufacturer ? "1" : "0", page: String(page), pageSize: "25", ...(reportSort ? { sortBy: reportSort.column, sortDirection: reportSort.direction } : {}), ...(all ? { all: "1" } : {}) });
+  useEffect(() => { setPage(1); }, [query, from, to, status, paymentMethod, report, reportContact, reportProduct, expenseCategory, reportSort?.column, reportSort?.direction]);
   useEffect(() => {
     if (samplePreview) return;
     const controller = new AbortController();
@@ -81,7 +89,7 @@ export function ReportsView({
       } catch (error) { if (!controller.signal.aborted) setReportError(error instanceof Error ? error.message : "Could not load report."); }
     }, 100);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [query, from, to, status, paymentMethod, report, reportContact, reportProduct, page, manufacturer, samplePreview]);
+  }, [query, from, to, status, paymentMethod, report, reportContact, reportProduct, expenseCategory, page, manufacturer, samplePreview, reportSort?.column, reportSort?.direction]);
   async function exportAll(kind: "csv" | "print") {
     setExporting(true); setReportError("");
     try {
@@ -92,7 +100,17 @@ export function ReportsView({
         if (!response.ok) throw new Error((full as any).error || "Could not load report.");
       }
       if (kind === "csv") csv(report.toLowerCase().replaceAll(" ", "-"), full.columns, full.rows);
-      else printReport(report, full.columns, full.rows, from, to);
+      else {
+        const filters = [query && `Search: ${query}`, status !== "All" && `Status: ${status}`, paymentMethod !== "All" && `Method: ${paymentMethod}`].filter((value): value is string => !!value);
+        if (reportContact) {
+          const contacts = report === "Supplier ledger" ? s.suppliers : s.customers;
+          filters.push(`${report === "Supplier ledger" ? "Supplier" : "Customer"}: ${contacts.find(contact => contact.id === reportContact)?.name || "Unknown contact"}`);
+        }
+        if (reportProduct) filters.push(`Product: ${s.products.find(product => product.id === reportProduct)?.name || "Selected product"}`);
+        if (report === "Expense report" && expenseCategory !== "All categories") filters.push(`Category: ${expenseCategory}`);
+        const summary = reportPrintSummary(report, full);
+        printReport(report, full.columns, full.rows, from, to, filters, summary);
+      }
     } catch (error) { setReportError(error instanceof Error ? error.message : "Could not export report."); }
     finally { setExporting(false); }
   }
@@ -144,6 +162,7 @@ export function ReportsView({
             </GlassSelect>
           </Field>
           {(report === "Stock movement report" || report === "Production ledger") && <Field label={report === "Production ledger" ? "Production product" : "Product stock history"}><div className="server-select-field"><GlassSelect aria-label={report === "Production ledger" ? "Production product" : "Product stock history"} value={reportProduct} onValueChange={setReportProduct}><option value="">All products</option>{reportProducts.records.map(product => <option key={product.id} value={product.id}>{product.name} · {product.sku}</option>)}</GlassSelect><input type="search" aria-label="Search report products" placeholder="Search products…" value={reportProductQuery} onChange={event => setReportProductQuery(event.target.value)} /><ServerPagination page={reportProducts.page} pageCount={reportProducts.pageCount} count={reportProducts.count} pageSize={reportProducts.pageSize} setPage={reportProducts.setPage} /></div></Field>}
+          {report === "Expense report" && <Field label="Expense category"><GlassSelect aria-label="Expense category" value={expenseCategory} onValueChange={setExpenseCategory}><option>All categories</option>{s.expenseCategories.map(category => <option key={category}>{category}</option>)}</GlassSelect></Field>}
           {["Customer business report", "Customer ledger", "Supplier ledger"].includes(report) && (
             <Field
               label={report === "Customer ledger" ? "Customer" : "Supplier"}
@@ -152,6 +171,7 @@ export function ReportsView({
                 value={reportContact}
                 onValueChange={(e) => setReportContact(e)}
                 searchable
+              searchRecoveryKey={`reports-contact-${report}`}
                 searchPlaceholder="Search contacts"
               >
                 <option value="">All contacts</option>
@@ -182,6 +202,17 @@ export function ReportsView({
           </button>
         </div>
       </div>
+      {reportSummary.length > 0 && <div className={`stats-grid${reportSummary.length === 2 ? " two" : reportSummary.length === 3 ? " three" : ""}`} aria-label={`${report} summary`}>
+        {reportSummary.map(item => <Stat key={item.label} label={item.label} value={item.value} detail={report === "Trial balance" ? `Balances as of ${to || "today"}` : "For the selected report and date range"} />)}
+      </div>}
+      {report === "Expense report" && <div className="stats-grid three" aria-label="Spending by expense category">
+        {Object.entries(reportExpenseTotals).map(([label, amount]) => <Stat key={label} label={label} value={money(amount)} detail="Spent in selected date range" />)}
+        {!Object.keys(reportExpenseTotals).length && <Stat label="Category spending" value="0" detail="No expenses in this category for the selected period" />}
+      </div>}
+      {reportResult.contactSummary && reportContact && <section className="card">
+        <div className="section-head"><div><h2>Total business with {(report === "Supplier ledger" ? s.suppliers : s.customers).find(contact => contact.id === reportContact)?.name || "selected contact"}</h2><p>Business and payments cover the selected date range. Outstanding includes all entries through the end date; returns reduce total business.</p></div></div>
+        <Table headers={["Total business (PKR)", "Payments (PKR)", "Outstanding (PKR)"]} rows={[[money(reportResult.contactSummary.business), money(reportResult.contactSummary.payments), money(reportResult.contactSummary.outstanding)]]} />
+      </section>}
       <section className="card">
         {reportError && <p className="form-error" role="alert">{reportError}</p>}
         <div className="section-head">
@@ -190,6 +221,8 @@ export function ReportsView({
             <p>
               {report === "Inventory report"
                 ? "Current stock snapshot. Date filters do not change this report."
+                : report === "Trial balance"
+                  ? "Point-in-time account balances through the end date. The start date does not affect this report."
                 : report === "Daily cash sheet"
                   ? "One row per day in the selected date range, including days with no activity."
                 : report === "Bank-balance report"
@@ -205,14 +238,26 @@ export function ReportsView({
           <Badge>{reportResult.count} rows</Badge>
         </div>
         <Table
-          headers={reportResult.columns}
+          headers={reportResult.columns.map((column) => {
+            const active = reportSort?.column === column;
+            const direction = active ? reportSort.direction : undefined;
+            return <button key={column} type="button" className="link inline-flex items-center gap-1" onClick={() => { setPage(1); setReportSort({ column, direction: direction === "asc" ? "desc" : "asc" }); }}>{column}{direction === "asc" ? <ArrowUp size={13} aria-hidden="true" /> : direction === "desc" ? <ArrowDown size={13} aria-hidden="true" /> : <ArrowDownUp size={13} aria-hidden="true" />}</button>;
+          })}
+          headerSortDirections={reportResult.columns.map(column => reportSort?.column === column ? (reportSort.direction === "asc" ? "ascending" : "descending") : "none")}
           rows={reportResult.rows.map((r, rowIndex) =>
             r.map((v, columnIndex) =>
-              reportResult.columns[columnIndex] === "Customer" && reportResult.customerIds?.[rowIndex]
-                ? <button className="link" onClick={() => { setReport("Customer ledger"); setReportContact(reportResult.customerIds![rowIndex]); }}>{String(v)}</button>
-                : typeof v === "number"
-                  ? v.toLocaleString("en-PK", { maximumFractionDigits: 2 })
-                  : String(v),
+              (() => {
+                const column = reportResult.columns[columnIndex];
+                const kind = column === "Customer" ? "Customer" : column === "Supplier" ? "Supplier"
+                  : column === "Contact" ? reportResult.contactKinds?.[rowIndex] : undefined;
+                const contactId = kind === "Customer" ? reportResult.customerIds?.[rowIndex]
+                  : kind === "Supplier" ? reportResult.supplierIds?.[rowIndex] : reportResult.contactIds?.[rowIndex];
+                return kind && contactId && canAccessParty(kind) && openPartyEntries
+                  ? <button className="link" onClick={() => openPartyEntries(kind, contactId)}>{String(v)}</button>
+                  : typeof v === "number"
+                    ? v.toLocaleString("en-PK", { maximumFractionDigits: 2 })
+                    : String(v);
+              })()
             ),
           )}
         />

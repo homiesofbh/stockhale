@@ -7,10 +7,11 @@ import { JournalForm } from "@/components/stockwell/forms/journal-form";
 import { journalTotals, journalAccountBalance, type JournalVoucher } from "@/lib/stockwell/journals";
 import { AccountForm } from "@/components/stockwell/forms/account-form";
 import type { FinancialRow } from "@/lib/stockwell/model";
-import { Badge, Table, Modal, Empty, ServerPagination } from "@/components/stockwell/ui";
+import { Badge, Table, Modal, Empty, ServerPagination, SortableHeader, type TableSort } from "@/components/stockwell/ui";
 import { money, round, today, type Store } from "@/lib/stockwell/model";
 import { bankBalanceSummary, sharedBankLedger } from "@/lib/stockwell/bank-vouchers";
 import { useServerCollection } from "@/lib/stockwell/use-server-collection";
+import { useRecoverableState } from "../ui-state-recovery";
 function weekLabel(start: string) {
   const first = new Date(`${start}T00:00:00Z`);
   const last = new Date(first);
@@ -30,14 +31,16 @@ type Props = {
   inRange: (date: string) => boolean;
 };
 export function AccountHeadsView({ s, matches, query, from, to, accounting, inRange, commit, actor }: Props) {
-  const [reversing, setReversing] = useState("");
-  const [editing, setEditing] = useState<Account | null>(null);
-  const [journalEditor, setJournalEditor] = useState<JournalVoucher | "new" | null>(null);
-  const [journalDetails, setJournalDetails] = useState<JournalVoucher | null>(null);
-  const [selectedWeek, setSelectedWeek] = useState("");
+  const [reversing, setReversing] = useRecoverableState("accounts.reversing", "");
+  const [editing, setEditing] = useRecoverableState<Account | null>("accounts.editing", null);
+  const [journalEditor, setJournalEditor] = useRecoverableState<JournalVoucher | "new" | null>("accounts.journal-editor", null);
+  const [journalDetails, setJournalDetails] = useRecoverableState<JournalVoucher | null>("accounts.journal-details", null);
+  const [selectedWeek, setSelectedWeek] = useRecoverableState("accounts.selected-week", "");
+  const [journalOrder, setJournalOrder] = useRecoverableState<TableSort>("accounts.journal-sort", null);
+  const [transactionOrder, setTransactionOrder] = useRecoverableState<TableSort>("accounts.transaction-sort", null);
   const accountDirectory = useServerCollection<Account>({ collection: "accountDirectory", query, from, to, pageSize: 25 });
-  const journalPage = useServerCollection<JournalVoucher>({ collection: "journals", query, from, to, pageSize: 20 });
-  const transactionPage = useServerCollection<FinancialRow>({ collection: "financialTransactions", query, from, to, week: selectedWeek, pageSize: 25 });
+  const journalPage = useServerCollection<JournalVoucher>({ collection: "journals", query, from, to, sortBy: journalOrder?.column, sortDirection: journalOrder?.direction, pageSize: 20 });
+  const transactionPage = useServerCollection<FinancialRow>({ collection: "financialTransactions", query, from, to, week: selectedWeek, sortBy: transactionOrder?.column, sortDirection: transactionOrder?.direction, pageSize: 25 });
   const accountSummaries = (transactionPage.meta?.accountSummaries as Array<{ id: string; transactionCount: number; transactionTotal: number }> | undefined) || [];
   const weeks = (transactionPage.meta?.weeks as string[] | undefined) || [];
   const weekIndex = Math.max(0, weeks.indexOf(selectedWeek));
@@ -93,7 +96,8 @@ export function AccountHeadsView({ s, matches, query, from, to, accounting, inRa
           <div className="journal-register-actions"><Badge>{journalPage.count} vouchers</Badge><button className="primary" onClick={() => setJournalEditor("new")}>New journal</button></div>
         </div>
         <Table
-          headers={["Date", "Voucher", "Reference / notes", "Status", "Debit", "Credit", "Balance check", "Action"]}
+          headers={[["Date", "date"], ["Voucher", "number"], ["Reference / notes", "reference"], ["Status", "status"], ["Debit", "debit"], ["Credit", "credit"], ["Balance check", "difference"], ["Action", ""]].map(([label, key]) => key ? <SortableHeader key={label} label={label} column={key} sort={journalOrder} setSort={setJournalOrder} /> : label)}
+          headerSortDirections={["date", "number", "reference", "status", "debit", "credit", "difference", undefined].map(key => key && journalOrder?.column === key ? (journalOrder.direction === "asc" ? "ascending" : "descending") : "none")}
           empty="No matching journal vouchers"
           rows={journalPage.records.map(v => {
             const totals = journalTotals(v.lines);
@@ -130,16 +134,8 @@ export function AccountHeadsView({ s, matches, query, from, to, accounting, inRa
           <button className="secondary" disabled={weekIndex === 0} onClick={() => setSelectedWeek(weeks[weekIndex - 1])}>Newer week →</button>
         </nav>}
         <Table
-          headers={[
-            "Date",
-            "Reference",
-            "Type",
-            "Account head",
-            "Amount",
-            "Voucher debit",
-            "Voucher credit",
-            "Payment method",
-          ]}
+          headers={[["Date", "date"], ["Reference", "reference"], ["Type", "type"], ["Account head", "head"], ["Amount", "displayAmount"], ["Voucher debit", "debit"], ["Voucher credit", "credit"], ["Payment method", "method"]].map(([label, key]) => <SortableHeader key={label} label={label} column={key} sort={transactionOrder} setSort={setTransactionOrder} />)}
+          headerSortDirections={["date", "reference", "type", "head", "displayAmount", "debit", "credit", "method"].map(key => transactionOrder?.column === key ? (transactionOrder.direction === "asc" ? "ascending" : "descending") : "none")}
           empty="No matching transactions"
           rows={weeklyTransactions.map((r) => [
             r.date,

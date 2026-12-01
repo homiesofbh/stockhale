@@ -3,11 +3,13 @@ import { useState, type FormEvent } from "react";
 import { chartAccounts } from "@/lib/stockwell/accounts";
 import { nextBankVoucherNumber, saveBankVoucher, type BankVoucher } from "@/lib/stockwell/bank-vouchers";
 import { today, uid, type Store } from "@/lib/stockwell/model";
-import { Field } from "@/components/stockwell/ui";
+import { Field, NumericInput} from "@/components/stockwell/ui";
 import { GlassSelect } from "@/components/stockwell/glass-select";
+import { useRecoverableState } from "../ui-state-recovery";
 export function BankVoucherForm({ s, voucher, commit, depositOnly = false }: { s: Store; voucher?: BankVoucher; commit: (s: Store, message: string) => void; depositOnly?: boolean }) {
-  const [kind, setKind] = useState<BankVoucher["kind"]>(voucher?.kind || "Receipt");
-  const [accountId, setAccountId] = useState(voucher?.accountId || "");
+  const recoveryId = depositOnly ? "deposit" : voucher?.id || "new";
+  const [kind, setKind] = useRecoverableState<BankVoucher["kind"]>(`form.bank-voucher.kind.${recoveryId}`, voucher?.kind || "Receipt");
+  const [accountId, setAccountId] = useRecoverableState(`form.bank-voucher.account.${recoveryId}`, voucher?.accountId || "");
   const [error, setError] = useState("");
   const banks = (s.financialAccounts || []).filter(a => a.active !== false);
   const chart = chartAccounts(s);
@@ -34,7 +36,7 @@ export function BankVoucherForm({ s, voucher, commit, depositOnly = false }: { s
       <Field label="Date"><input name="date" type="date" defaultValue={voucher?.date || today()} required /></Field>
       <Field label={!depositOnly && kind === "Transfer" ? "From account" : "Bank / wallet"}><GlassSelect value={accountId} onValueChange={setAccountId}><option value="">Select account</option>{banks.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</GlassSelect></Field>
       {depositOnly ? <Field label="Counter-account"><input value={cashAccount ? `${cashAccount.code} · ${cashAccount.name}` : "Cash asset account is not configured"} readOnly /></Field> : kind === "Transfer" ? <Field label="To account"><GlassSelect key="destination" name="toAccountId" defaultValue={voucher?.toAccountId || ""}><option value="">Select destination</option>{banks.filter(a => a.id !== accountId).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</GlassSelect></Field> : <Field label="Counter-account"><GlassSelect key="counter" name="counterAccountId" defaultValue={voucher?.counterAccountId || ""}><option value="">Select account</option>{counterAccounts.map(a => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</GlassSelect></Field>}
-      <Field label="Amount (PKR)"><input name="amount" type="number" min="0.01" step="0.01" defaultValue={voucher?.amount} required /></Field>
+      <Field label="Amount (PKR)"><NumericInput name="amount" min="0.01" step="0.01" defaultValue={voucher?.amount} required /></Field>
       <Field label="Reference"><input name="reference" defaultValue={voucher?.reference || ""} maxLength={200} /></Field>
       <Field label="Notes"><textarea name="notes" defaultValue={voucher?.notes || ""} maxLength={2000} /></Field>
     </div>

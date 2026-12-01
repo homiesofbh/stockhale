@@ -3,12 +3,13 @@ import { useState, type FormEvent } from "react";
 import { chartAccounts } from "@/lib/stockwell/accounts";
 import { journalTotals, nextJournalNumber, saveJournal, type JournalLine, type JournalVoucher } from "@/lib/stockwell/journals";
 import { money, today, uid, type Store } from "@/lib/stockwell/model";
-import { Field } from "@/components/stockwell/ui";
+import { Field, NumericInput} from "@/components/stockwell/ui";
 import { GlassSelect } from "@/components/stockwell/glass-select";
+import { useRecoverableState } from "../ui-state-recovery";
 
 export function JournalForm({ s, voucher, commit }: { s: Store; voucher?: JournalVoucher; commit: (s: Store, message: string) => void }) {
   const blankLine = (): JournalLine => ({ id: uid(), accountId: "", debit: 0, credit: 0, description: "" });
-  const [lines, setLines] = useState<JournalLine[]>(() => voucher?.lines.map(l => ({ ...l })) || [blankLine(), blankLine()]);
+  const [lines, setLines] = useRecoverableState<JournalLine[]>(`form.journal.lines.${voucher?.id || "new"}`, voucher?.lines.map(l => ({ ...l })) || [blankLine(), blankLine()]);
   const [error, setError] = useState("");
   const chart = chartAccounts(s);
   const accounts = chart.filter(a => !chart.some(child => child.parentId === a.id));
@@ -41,8 +42,8 @@ export function JournalForm({ s, voucher, commit }: { s: Store; voucher?: Journa
         <span className="journal-line-number">Line {index + 1}</span>
         <Field label={`Account for line ${index + 1}`}><GlassSelect value={line.accountId} onValueChange={value => update(line.id, { accountId: value, financialAccountId: undefined })}><option value="">Select account</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.code} · {a.name}{a.type === "Unclassified" ? " (unclassified)" : ""}</option>)}</GlassSelect></Field>
         {(s.financialAccounts || []).some(a => a.ledgerAccountId === line.accountId) && <Field label={`Bank / wallet for line ${index + 1}`}><GlassSelect value={line.financialAccountId || ""} onValueChange={value => update(line.id, { financialAccountId: value || undefined })}><option value="">Select bank / wallet</option>{(s.financialAccounts || []).filter(a => a.ledgerAccountId === line.accountId && a.active !== false).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</GlassSelect></Field>}
-        <Field label={`Debit for line ${index + 1}`}><input type="number" min="0" step="0.01" value={line.debit || ""} onChange={e => update(line.id, { debit: Number(e.target.value), ...(Number(e.target.value) > 0 ? { credit: 0 } : {}) })} /></Field>
-        <Field label={`Credit for line ${index + 1}`}><input type="number" min="0" step="0.01" value={line.credit || ""} onChange={e => update(line.id, { credit: Number(e.target.value), ...(Number(e.target.value) > 0 ? { debit: 0 } : {}) })} /></Field>
+        <Field label={`Debit for line ${index + 1}`}><NumericInput min="0" step="0.01" value={line.debit || ""} onChange={e => update(line.id, { debit: Number(e.target.value), ...(Number(e.target.value) > 0 ? { credit: 0 } : {}) })} /></Field>
+        <Field label={`Credit for line ${index + 1}`}><NumericInput min="0" step="0.01" value={line.credit || ""} onChange={e => update(line.id, { credit: Number(e.target.value), ...(Number(e.target.value) > 0 ? { debit: 0 } : {}) })} /></Field>
         <Field label={`Description for line ${index + 1}`}><input maxLength={500} value={line.description} onChange={e => update(line.id, { description: e.target.value })} /></Field>
         <button type="button" className="link" disabled={lines.length <= 2} onClick={() => setLines(previous => previous.filter(l => l.id !== line.id))} aria-label={`Remove line ${index + 1}`}>Remove</button>
       </div>)}

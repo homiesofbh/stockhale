@@ -8,6 +8,7 @@ import { Bell, ChevronDown, Download, LogOut, RefreshCw, Settings, ShieldAlert, 
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Field, Modal } from "@/components/stockwell/ui";
+import { useRecoverableState } from "./ui-state-recovery";
 type Props = {
   go: (m: Module) => void;
   canAccess: (name: string) => boolean;
@@ -38,11 +39,11 @@ export function WorkspaceHeader({
   isPlatformAdmin,
   openAdmin,
 }: Props) {
-  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useRecoverableState("header.sync-review-open", false);
   const [reviewError, setReviewError] = useState("");
   const [reviewLoading, setReviewLoading] = useState(false);
   const [reviewActing, setReviewActing] = useState(false);
-  const [developmentCleanupOpen, setDevelopmentCleanupOpen] = useState(false);
+  const [developmentCleanupOpen, setDevelopmentCleanupOpen] = useRecoverableState("header.development-cleanup-open", false);
   const [developmentCleanupName, setDevelopmentCleanupName] = useState("");
   const [developmentCleanupError, setDevelopmentCleanupError] = useState("");
   const [developmentCleanupBusy, setDevelopmentCleanupBusy] = useState(false);

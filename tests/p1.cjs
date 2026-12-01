@@ -25,6 +25,17 @@ test('supplier advances reduce cash and negative advances are rejected', () => {
  assert.equal(m.financialRows(next).filter(row => row.type === 'Supplier payment').reduce((sum, row) => sum + row.cash, 0), -25);
  assert.throws(() => m.recordPayment(s, { ...payment, amount: -25 }), /greater than zero/);
 });
+test('return credit advances sync as a validated paired non-cash transaction', () => {
+ const base = fixture();
+ const sale = m.recordTrade(base, 'Sale', bill({ id: 'return-credit-sale', paid: 20 }));
+ const returned = m.recordReturn(sale, { id: 'return-credit-return', date: day, kind: 'Sales return', tradeId: 'return-credit-sale', productId: 'p', qty: 1, amount: 0, cost: 0, reason: 'Credit advance test' });
+ const transfer = { id: 'return-credit-transfer-sync', date: day, kind: 'Customer', contactId: 'customer', tradeId: 'return-credit-sale', amount: -10, method: 'Credit adjustment', head: 'Customer payments', notes: 'Return credit transferred to advance for INV-00001' };
+ const transferOnly = m.recordPayment(returned, transfer);
+ assert.throws(() => w.verifyChange(sale, transferOnly, 'Returns & Damage', context(clerk)), /paired with its advance/);
+ const next = m.recordPayment(transferOnly, { id: 'return-credit-advance-sync', date: day, kind: 'Customer', contactId: 'customer', tradeId: '', advance: true, amount: 10, method: 'Credit adjustment', head: 'Customer payments', notes: 'Return credit held as advance from INV-00001' });
+ assert.doesNotThrow(() => w.verifyChange(sale, next, 'Returns & Damage', context(clerk)));
+ assert.throws(() => m.recordPayment(returned, { ...transfer, amount: -10, notes: 'Unlinked adjustment' }), /valid payment method/);
+});
 test('payments allocate once across customer and supplier bills', () => {
  const s = fixture();
  let sales = m.recordTrade(s, 'Sale', bill({ id: 'sale-a', contactId: 'customer' }));
@@ -83,6 +94,50 @@ test('contact opening balances require owner authorization and remain locked aft
  const withTrade = m.recordTrade(opened, 'Sale', bill({ id: 'opening-sale', date: day, contactId: 'opening' }));
  const changed = { ...withTrade, customers: withTrade.customers.map(contact => contact.id === 'opening' ? { ...contact, openingBalance: 6 } : contact) };
  assert.throws(() => w.verifyChange(withTrade, changed, 'Customers', context(owner)), /locked after transactions/);
+});
+test('expense deletion is owner-only and scoped to Expenses module', () => {
+ const saved = o.saveExpense(fixture(), { id: 'delete-expense', date: day, category: 'General', head: 'Expenses', amount: 5, method: 'Cash', notes: '' }, owner);
+ const deleted = { ...saved, expenses: [] };
+ assert.doesNotThrow(() => w.verifyChange(saved, deleted, 'Expenses', context(owner)));
+ assert.throws(() => w.verifyChange(saved, deleted, 'Expenses', context(clerk)), /Only the workspace owner can delete expenses/);
+ assert.throws(() => w.verifyChange(saved, deleted, 'Billing', context(owner)), /cannot update expenses/);
+ const closed = o.closeDay(saved, day, 0, 'test variance', owner);
+ assert.throws(() => w.verifyChange(closed, { ...deleted, dailyCloses: closed.dailyCloses }, 'Expenses', context(owner)), /date is closed/);
+});
+test('printable reports include filters and escape untrusted report values', () => {
+ const html = r.buildReportPrintHtml({ report: '<script>alert(1)</script>', from: '', to: '', filters: ['Query: <img src=x onerror=alert(1)>'], columns: ['<svg onload=alert(1)>'], rows: [['<script>bad()</script>', '&']], summary: [{ label: 'Total', value: '<b>5</b>' }] });
+ assert.match(html, /StockHale ·/);
+ assert.match(html, /Applied filters:/);
+ assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+ assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
+ assert.doesNotMatch(html, /<script>alert\(1\)/);
+ assert.doesNotMatch(html, /<img src=x/);
+});
+test('report print summaries calculate posted business totals from the full result set', () => {
+ const row = [100, 25, 75];
+ const summary = r.reportPrintSummary('Billing report', { columns: ['Original total', 'Paid', 'Balance'], rows: [row] });
+ assert.deepEqual(summary.map(item => item.label), ['Records', 'Original total', 'Paid', 'Balance']);
+ assert.equal(summary[0].value, '1');
+ assert.match(summary[1].value, /100/);
+ assert.match(summary[2].value, /25/);
+ assert.match(summary[3].value, /75/);
+ const trialBalance = r.reportPrintSummary('Trial balance', { columns: ['Code', 'Account', 'Type', 'Debit', 'Credit'], rows: [['1000', 'Cash', 'Asset', 125, 0], ['2000', 'Payable', 'Liability', 0, 125]] });
+ assert.deepEqual(trialBalance.map(item => item.label), ['Debit total', 'Credit total']);
+ assert.match(trialBalance[0].value, /125/);
+ assert.match(trialBalance[1].value, /125/);
+ const expenseSummary = r.reportPrintSummary('Expense report', { columns: ['Date', 'Category', 'Account head', 'Amount', 'Method', 'Notes'], rows: [['2026-01-01', 'Rent', 'Rent', 450, 'Cash', '']] });
+ assert.match(expenseSummary[1].value, /450/);
+ const inventorySummary = r.reportPrintSummary('Inventory report', { columns: ['SKU', 'Product', 'Category', 'Colour', 'GSM', 'Packing', 'Store', 'Size', 'Stock', 'Cost price', 'Selling price', 'Inventory value'], rows: [['P1', 'Paper', 'Raw', '', 0, '', '', '', 12, 5, 10, 60]] });
+ assert.equal(inventorySummary[1].value, '12');
+ assert.match(inventorySummary[2].value, /60/);
+});
+test('expense reports filter by selected category', () => {
+ const s = { ...fixture(), expenses: [
+  { id: 'rent', date: day, category: 'Rent', head: 'Operating expenses', amount: 100, method: 'Cash', notes: '' },
+  { id: 'utilities', date: day, category: 'Utilities', head: 'Operating expenses', amount: 50, method: 'Cash', notes: '' },
+ ] };
+ assert.deepEqual(r.createReportData(s, { ...opts('Expense report'), reportCategory: 'Rent' }).rows.map(row => row[1]), ['Rent']);
+ assert.equal(r.createReportData(s, opts('Expense report')).rows.length, 2);
 });
 test('receivables and payables reports filter unapplied advances by selected contact', () => {
  const s = fixture();
@@ -200,11 +255,29 @@ test('bill correction excess paid is retained as a customer advance', () => {
 });
 test('bill reversals preserve historical cash and restore stock without deleting originals', () => {
  const s = m.recordTrade(fixture(), 'Sale', bill({ paid: 20 }));
- const reversed = o.correctTrade(s, 'Sale', { ...s.invoices[0], status: 'void' }, 'Wrong bill', owner, yesterday);
+ const reversed = o.correctTrade(s, 'Sale', { ...s.invoices[0], status: 'void' }, 'Wrong bill', owner, yesterday, { disposition: 'incorrect' });
  assert.equal(m.stock(reversed, 'p'), 20); assert.equal(m.balance(reversed, reversed.invoices[0]), 0);
  assert.equal(o.cashStatement(reversed, '', before).closing, 20);
  assert.equal(o.cashStatement(reversed, '', yesterday).closing, 0);
  w.verifyChange(s, reversed, 'Billing', context(owner));
+});
+test('paid-bill reversal records retained credit or an actual partial refund', () => {
+ const s = m.recordTrade(fixture(), 'Sale', bill({ id: 'settled-reversal', paid: 20 }));
+ const retained = o.correctTrade(s, 'Sale', { ...s.invoices[0], status: 'void' }, 'Customer retained funds', owner, day, { disposition: 'retained-credit', date: day });
+ assert.equal(m.unappliedAdvanceBalance(retained, 'Customer', 'customer'), 20);
+ assert.equal(o.cashStatement(retained, '', day).closing, 20);
+ assert.equal(retained.payments[0].reversalOfCorrectionId, retained.corrections[0].id);
+ w.verifyChange(s, retained, 'Billing', context(owner));
+ const refunded = o.correctTrade(s, 'Sale', { ...s.invoices[0], status: 'void' }, 'Partial refund', owner, day, { disposition: 'refunded', refundAmount: 12, date: day, method: 'Cash' });
+ assert.equal(m.unappliedAdvanceBalance(refunded, 'Customer', 'customer'), 8);
+ assert.equal(m.contactBalance(refunded, 'Customer', 'customer'), -8);
+ assert.equal(o.cashStatement(refunded, '', day).closing, 8);
+ assert.equal(refunded.payments.find(payment => payment.amount < 0).amount, -12);
+ w.verifyChange(s, refunded, 'Billing', context(owner));
+ const forgedRefund = structuredClone(refunded);
+ forgedRefund.payments.find(payment => payment.amount < 0).amount = -11;
+ assert.throws(() => w.verifyChange(s, forgedRefund, 'Billing', context(owner)), /reversal|refund/i);
+ assert.throws(() => o.correctTrade(s, 'Sale', { ...s.invoices[0], status: 'void' }, 'Missing choice', owner, day), /Choose whether/);
 });
 test('linked payments and returns block uncontrolled bill correction', () => {
  let s = posted(); s = m.recordPayment(s, { id: 'pay', date: yesterday, kind: 'Customer', contactId: 'customer', tradeId: 'bill', amount: 5, method: 'Cash', head: 'Customer payments', notes: '' });
@@ -337,7 +410,7 @@ test('voucher reversals exactly reverse original entries, retain history, and re
 
 test('unposting retains a reversal and a replacement draft without duplicate stock or cash', () => {
  const s = m.recordTrade(fixture(), 'Sale', bill({ paid: 20 }));
- const unposted = o.unpostTrade(s, 'Sale', s.invoices[0], 'Re-enter bill', owner, yesterday);
+ const unposted = o.unpostTrade(s, 'Sale', s.invoices[0], 'Re-enter bill', owner, yesterday, { disposition: 'incorrect' });
  w.verifyChange(s, unposted, 'Billing', context(owner));
  assert.equal(unposted.invoices[0].status, 'void'); assert.equal(unposted.invoices[1].status, 'draft');
  assert.equal(unposted.invoices[1].replacementOf, 'bill');
@@ -390,6 +463,40 @@ test('financial reports reconcile to the canonical ledger fixture', () => {
  assert.equal(cash.find(row => row[0] === 'Payments')[1], 19);
  const aging = r.createReportData(final, opts('Account aging report', day, day)).rows;
  assert.equal(aging.some(row => row[1] === 'Buyer'), false);
+});
+
+test('report contact metadata stays aligned with customer, supplier, and contact rows', () => {
+ const base = fixture();
+ const sale = m.recordTrade(base, 'Sale', bill({ id: 'report-sale', paid: 0 }));
+ const sales = r.createReportData(sale, opts('Sales report'));
+ assert.equal(sales.rows.length, 1);
+ assert.deepEqual(sales.customerIds, ['customer']);
+ const purchase = m.recordTrade(sale, 'Purchase', bill({ id: 'report-purchase', contactId: 'supplier', head: 'Purchases', paid: 0 }));
+ const purchases = r.createReportData(purchase, opts('Purchase report'));
+ assert.equal(purchases.rows.length, 1);
+ assert.deepEqual(purchases.supplierIds, ['supplier']);
+ const aging = r.createReportData(purchase, opts('Account aging report', day, day));
+ assert.equal(aging.contactIds.length, aging.rows.length);
+ assert.equal(aging.contactKinds.length, aging.rows.length);
+ assert.ok(aging.contactIds.includes('customer'));
+ assert.ok(aging.contactIds.includes('supplier'));
+ const firstPage = r.paginateReportData(aging, 0, 1);
+ assert.equal(firstPage.rows.length, 1);
+ assert.equal(firstPage.contactIds[0], aging.contactIds[0]);
+ assert.equal(firstPage.contactKinds[0], aging.contactKinds[0]);
+ const secondPage = r.paginateReportData(aging, 1, 1);
+ assert.equal(secondPage.contactIds[0], aging.contactIds[1]);
+ const sorted = r.sortReportData({ columns: ['Contact', 'Balance'], rows: [['Zed', 10], ['Ada', 20]], contactIds: ['z', 'a'], contactKinds: ['Supplier', 'Customer'] }, 'Contact', 'asc');
+ assert.deepEqual(sorted.rows, [['Ada', 20], ['Zed', 10]]);
+ assert.deepEqual(sorted.contactIds, ['a', 'z']);
+ assert.deepEqual(sorted.contactKinds, ['Customer', 'Supplier']);
+ assert.deepEqual(r.paginateReportData(sorted, 0, 1).contactIds, ['a']);
+ const descending = r.sortReportData({ columns: ['Amount'], rows: [[2], [10], [1]] }, 'Amount', 'desc');
+ assert.deepEqual(descending.rows, [[10], [2], [1]]);
+ const draft = m.recordTrade(base, 'Sale', bill({ id: 'report-draft', status: 'draft' }));
+ const unposted = r.createReportData(draft, opts('Unposted bills'));
+ assert.deepEqual(unposted.contactIds, ['customer']);
+ assert.deepEqual(unposted.contactKinds, ['Customer']);
 });
 
 test('fractional stock corrections preserve thousandths and duplicate lines do not oversell', () => {

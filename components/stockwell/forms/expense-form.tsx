@@ -1,10 +1,11 @@
 "use client";
 import { GlassSelect } from "@/components/stockwell/glass-select";
-import { Field } from "@/components/stockwell/ui";
+import { Field, NumericInput} from "@/components/stockwell/ui";
 import { saveExpense, previousDate, type Actor } from "@/lib/stockwell/operations";
 import { paymentAccountId, round, today, uid, type Expense, type Store } from "@/lib/stockwell/model";
 import { useState, type FormEvent } from "react";
 import { uploadAndSaveAttachment } from "@/lib/stockwell/attachment-client";
+import { useRecoverableState } from "../ui-state-recovery";
 type Props = {
   submit: (e: FormEvent<HTMLFormElement>, fn: (data: FormData) => void | Promise<void>) => void;
   num: (f: FormData, key: string) => number;
@@ -18,11 +19,11 @@ type Props = {
   onSaved?: () => void;
 };
 export function ExpenseForm({ submit, num, commit, commitInline, s, text, actor, workspaceId, expense, onSaved }: Props) {
-  const [category, setCategory] = useState(expense?.category || s.expenseCategories[0] || "");
-  const [head, setHead] = useState(expense?.head || (s.heads.includes("Expenses") ? "Expenses" : ""));
-  const [method, setMethod] = useState(expense?.method || "Cash");
-  const [addingCategory, setAddingCategory] = useState(false);
-  const [newCategory, setNewCategory] = useState("");
+  const [category, setCategory] = useRecoverableState("form.expense.category", expense?.category || s.expenseCategories[0] || "");
+  const [head, setHead] = useRecoverableState("form.expense.head", expense?.head || (s.heads.includes("Expenses") ? "Expenses" : ""));
+  const [method, setMethod] = useRecoverableState("form.expense.method", expense?.method || "Cash");
+  const [addingCategory, setAddingCategory] = useRecoverableState("form.expense.adding-category", false);
+  const [newCategory, setNewCategory] = useRecoverableState("form.expense.new-category", "");
   const [categoryError, setCategoryError] = useState("");
   return (
     <form
@@ -67,7 +68,7 @@ export function ExpenseForm({ submit, num, commit, commitInline, s, text, actor,
           </GlassSelect>
         </Field>
         <Field label="Amount (PKR)">
-          <input name="amount" type="number" min="0.01" step="0.01" defaultValue={expense?.amount} required />
+          <NumericInput name="amount" min="0.01" step="0.01" defaultValue={expense?.amount} required />
         </Field>
         <Field label="Date">
           <input name="date" type="date" defaultValue={expense?.date || today()} min={actor.role === "owner" ? undefined : previousDate(today(), 2)} max={today()} required />

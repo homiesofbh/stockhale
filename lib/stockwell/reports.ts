@@ -11,6 +11,7 @@ import {
   isSettledPayment,
   paymentDate,
   periodMatch,
+  money,
   profit,
   returned,
   round,
@@ -27,13 +28,80 @@ import {
   type RecordFilters,
 } from "./record-selectors";
 
-export type ReportData = { columns: string[]; rows: unknown[][]; customerIds?: string[]; contactSummary?: { business: number; payments: number; outstanding: number } };
+export type ReportData = { columns: string[]; rows: unknown[][]; customerIds?: string[]; supplierIds?: string[]; contactIds?: (string | undefined)[]; contactKinds?: ("Customer" | "Supplier" | undefined)[]; contactSummary?: { business: number; payments: number; outstanding: number }; summary?: ReportPrintSummaryItem[]; expenseCategoryTotals?: Record<string, number> };
+
+export function sortReportData(data: ReportData, columnName: string, direction: "asc" | "desc"): ReportData {
+  const column = data.columns.indexOf(columnName);
+  if (column < 0 || !columnName) return data;
+  const order = data.rows.map((_, index) => index).sort((leftIndex, rightIndex) => {
+    const left = data.rows[leftIndex]?.[column];
+    const right = data.rows[rightIndex]?.[column];
+    const compared = typeof left === "number" && typeof right === "number"
+      ? left - right
+      : String(left ?? "").localeCompare(String(right ?? ""), undefined, { numeric: true, sensitivity: "base" });
+    return (direction === "asc" ? compared : -compared) || leftIndex - rightIndex;
+  });
+  return {
+    ...data,
+    rows: order.map(index => data.rows[index]),
+    customerIds: data.customerIds ? order.map(index => data.customerIds![index]) : undefined,
+    supplierIds: data.supplierIds ? order.map(index => data.supplierIds![index]) : undefined,
+    contactIds: data.contactIds ? order.map(index => data.contactIds![index]) : undefined,
+    contactKinds: data.contactKinds ? order.map(index => data.contactKinds![index]) : undefined,
+  };
+}
+
+export function paginateReportData(data: ReportData, offset: number, pageSize: number): ReportData {
+  const slice = <T,>(items: T[] | undefined) => items?.slice(offset, offset + pageSize);
+  return {
+    ...data,
+    rows: data.rows.slice(offset, offset + pageSize),
+    customerIds: slice(data.customerIds),
+    supplierIds: slice(data.supplierIds),
+    contactIds: slice(data.contactIds),
+    contactKinds: slice(data.contactKinds),
+  };
+}
+
+export type ReportPrintSummaryItem = { label: string; value: string };
+export function reportPrintSummary(report: string, data: ReportData): ReportPrintSummaryItem[] {
+  const sum = (index: number) => data.rows.reduce((total, row) => total + (typeof row[index] === "number" ? Number(row[index]) : 0), 0);
+  const sumColumn = (name: string) => sum(data.columns.indexOf(name));
+  if (report === "Cash-sale report") return [{ label: "Cash sales", value: String(data.rows.length) }, { label: "Original total", value: money(sumColumn("Original total")) }, { label: "Paid", value: money(sumColumn("Paid")) }];
+  if (["Billing report", "Sales report", "Credit-sale report", "Purchase report", "Receivables report", "Payables report"].includes(report)) return [
+    { label: "Records", value: String(data.rows.length) }, { label: "Original total", value: money(sumColumn("Original total")) }, { label: "Paid", value: money(sumColumn("Paid")) }, { label: "Balance", value: money(sumColumn("Balance")) },
+  ];
+  if (report === "Expense report") return [{ label: "Expense entries", value: String(data.rows.length) }, { label: "Total expenses", value: money(sumColumn("Amount")) }];
+  if (report === "Inventory report") return [{ label: "Products", value: String(data.rows.length) }, { label: "Units in stock", value: sumColumn("Stock").toLocaleString("en-PK") }, { label: "Inventory value", value: money(sumColumn("Inventory value")) }];
+  if (report === "Product & inventory report") return [{ label: "Products", value: String(data.rows.length) }, { label: "Units sold", value: sumColumn("Units sold").toLocaleString("en-PK") }, { label: "Sales", value: money(sumColumn("Sales")) }, { label: "Gross profit", value: money(sumColumn("Gross profit")) }];
+  if (["Profit & Loss Report", "Profit summary", "Income statement"].includes(report)) return data.rows.map(row => ({ label: String(row[0]), value: money(Number(row[1]) || 0) }));
+  if (report === "Cash Flow / Fund Movement Report") {
+    const value = (label: string, start = 1) => (data.rows.find(row => row[0] === label) || []).slice(start).reduce<number>((total, amount) => total + (Number(amount) || 0), 0);
+    const closing = data.rows.find(row => row[0] === "Closing balances") || [];
+    return [{ label: "Money received", value: money(value("Money received")) }, { label: "Business expenses paid", value: money(value("Business expenses paid")) }, { label: "Investor withdrawals", value: money(value("Investor withdrawals")) }, { label: "Cash in drawer", value: money(Number(closing[1]) || 0) }, { label: "Bank / wallet balances", value: money(value("Closing balances", 2)) }];
+  }
+  if (report === "Cash-in-hand report" || report === "Cash-flow report") return data.rows.filter(row => ["Opening balance", "Receipts", "Payments", "Net movement", "Closing balance"].includes(String(row[0]))).map(row => ({ label: String(row[0]), value: money(Number(row[1]) || 0) }));
+  if (report === "Bank-balance report") return ["Opening", "Receipts", "Payments", "Closing"].map(label => ({ label: `Total ${label.toLowerCase()}`, value: money(sum(data.columns.indexOf(label))) }));
+  if (report === "Trial balance") return [{ label: "Debit total", value: money(sumColumn("Debit")) }, { label: "Credit total", value: money(sumColumn("Credit")) }];
+  if (report === "Balance sheet") return ["Asset", "Liability", "Equity"].map(type => ({ label: `Total ${type.toLowerCase()}`, value: money(data.rows.filter(row => row[2] === type).reduce((total, row) => total + Number(row[3] || 0), 0)) }));
+  return [{ label: "Entries", value: String(data.rows.length) }];
+}
+const escapePrintHtml = (value: unknown) => String(value ?? "").replace(/[&<>\"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[char]!);
+export function buildReportPrintHtml(input: { report: string; from: string; to: string; filters: string[]; columns: string[]; rows: unknown[][]; summary: ReportPrintSummaryItem[] }) {
+  const { report, from, to, filters, columns, rows, summary } = input;
+  const date = report === "Inventory report" ? "Current stock snapshot" : report === "Stock aging report" ? `As of: ${to || today()}` : `From: ${from || "Any date"} · To: ${to || "Any date"}`;
+  const cards = [{ label: "Rows", value: String(rows.length) }, ...summary].map(item => `<div class="summary-item"><span>${escapePrintHtml(item.label)}</span><strong>${escapePrintHtml(item.value)}</strong></div>`).join("");
+  const headers = columns.map(column => `<th>${escapePrintHtml(column)}</th>`).join("");
+  const body = rows.length ? rows.map(row => `<tr>${row.map(value => `<td>${escapePrintHtml(typeof value === "number" ? value.toLocaleString("en-PK", { maximumFractionDigits: 2 }) : value)}</td>`).join("")}</tr>`).join("") : `<tr><td colspan="${Math.max(1, columns.length)}">No records match this report.</td></tr>`;
+  const filterText = filters.length ? filters.map(escapePrintHtml).join(" · ") : "None";
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapePrintHtml(report)} · StockHale</title><style>*{box-sizing:border-box}body{margin:32px;color:#25212d;font:13px/1.5 Arial,sans-serif}.toolbar{display:flex;justify-content:space-between;margin-bottom:18px;color:#625a6c;font-size:11px}.brand{font-weight:700;letter-spacing:.12em;text-transform:uppercase}.print-button{border:0;border-radius:8px;padding:9px 14px;background:#5b6878;color:white;font:600 12px Arial,sans-serif;cursor:pointer}.sheet{border:1px solid #e0e4e9;border-radius:12px;padding:24px}.heading{display:flex;justify-content:space-between;align-items:start;border-bottom:1px solid #e0e4e9;padding-bottom:14px}h1{margin:4px 0;font-size:22px}.eyebrow{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:#5b6878}.count,.summary-item{border:1px solid #e0e4e9;border-radius:8px;padding:8px 10px}.meta,.filters{margin:12px 0;color:#625a6c;font-size:11px}.summary-grid{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}.summary-item{display:grid;gap:3px;min-width:120px}.summary-item span{color:#625a6c;font-size:10px}table{width:100%;border-collapse:collapse;font-size:11px}thead{display:table-header-group}th,td{padding:8px;border-bottom:1px solid #e0e4e9;text-align:left;vertical-align:top}th{background:#f3f5f7;font-size:10px;text-transform:uppercase}tr{break-inside:avoid}.footer{margin-top:14px;padding-top:10px;border-top:1px solid #e0e4e9;color:#625a6c;font-size:10px}@media print{body{margin:0}.toolbar{display:none}.sheet{border:0;border-radius:0;padding:0}.summary-item{border-radius:0}}</style></head><body><main><div class="toolbar"><span class="brand">StockHale · Reports</span><button class="print-button" onclick="window.print()">Print report</button></div><article class="sheet"><div class="heading"><div><div class="eyebrow">Business report</div><h1>${escapePrintHtml(report)}</h1></div><span class="count">${rows.length} ${rows.length === 1 ? "row" : "rows"}</span></div><p class="meta">${escapePrintHtml(date)} · Generated ${escapePrintHtml(new Date().toLocaleString("en-PK"))} · Amounts in PKR</p><p class="filters"><strong>Applied filters:</strong> ${filterText}</p><section class="summary-grid" aria-label="Report summary">${cards}</section><table><thead><tr>${headers}</tr></thead><tbody>${body}</tbody></table><div class="footer">Generated from StockHale · Amounts in PKR where applicable</div></article></main></body></html>`;
+}
 
 export function createReportData(
   s: Store,
-  options: RecordFilters & { report: string; reportContact: string; reportProduct?: string; manufacturer?: boolean },
+  options: RecordFilters & { report: string; reportContact: string; reportProduct?: string; reportCategory?: string; manufacturer?: boolean },
 ): ReportData {
-  const { report, reportContact, reportProduct = "", from, to, query, manufacturer = false } = options;
+  const { report, reportContact, reportProduct = "", reportCategory = "All categories", from, to, query, manufacturer = false } = options;
   // The start date selects bills; all settlements through the end date count,
   // including those before the start date. Status filtering uses that same snapshot.
   const asOf: Store = to ? {
@@ -92,18 +160,18 @@ export function createReportData(
     if (report === "Credit-sale report") list = list.filter(t => balance(asOf, t) > 0);
     if (report === "Receivables report" || report === "Payables report")
       list = list.filter((t) => balance(asOf, t) !== 0);
-    const tradeRows = list.map((t) => [t.number, t.date, cName(t.contactId, supplier, t), subtotal(t), t.discount, t.tax, total(t), returned(asOf, t.id), paid(asOf, t), balance(asOf, t)]).filter(row => inRange(String(row[1])) && matches(row[0], row[1], row[2]));
+    const tradeRows = list.map((trade) => ({ trade, row: [trade.number, trade.date, cName(trade.contactId, supplier, trade), subtotal(trade), trade.discount, trade.tax, total(trade), returned(asOf, trade.id), paid(asOf, trade), balance(asOf, trade)] })).filter(({ row }) => inRange(String(row[1])) && matches(row[0], row[1], row[2]));
     const advanceRows = report === "Receivables report" || report === "Payables report"
       ? asOf.payments.filter(p => p.kind === (supplier ? "Supplier" : "Customer") && (p.advance || p.accountLevel) && !p.tradeId && isSettledPayment(p) && inRange(p.date))
           .filter(p => (!reportContact || p.contactId === reportContact) && matches(p.date, cName(p.contactId, supplier), p.accountLevel ? "Supplier account payment" : "Unapplied advance", p.method, p.head, p.notes))
-          .map(p => [p.accountLevel ? "ACCOUNT PAYMENT" : "ADVANCE", p.date, cName(p.contactId, supplier), 0, 0, 0, 0, 0, p.amount, -p.amount])
+          .map(p => ({ contactId: p.contactId, row: [p.accountLevel ? "ACCOUNT PAYMENT" : "ADVANCE", p.date, cName(p.contactId, supplier), 0, 0, 0, 0, 0, p.amount, -p.amount] }))
       : [];
     const forwardedChequeRows = supplier && report === "Payables report"
       ? (asOf.crossCheques || []).filter(c => c.destinationKind === "Supplier" && (!reportContact || c.destinationId === reportContact)).flatMap(c => {
           const source = asOf.payments.find(p => p.id === c.sourcePaymentId);
           return source ? chequeSettlements(asOf, source).filter(entry => (entry.status === "cleared" || entry.status === "bounced") && inRange(entry.date))
             .filter(entry => matches(entry.date, c.destinationName, "Forwarded customer cheque", source.chequeNumber, source.chequeBank))
-            .map(entry => ["FORWARDED CHEQUE", entry.date, c.destinationName, 0, 0, 0, 0, 0, entry.amount, -entry.amount]) : [];
+            .map(entry => ({ contactId: c.destinationId, row: ["FORWARDED CHEQUE", entry.date, c.destinationName, 0, 0, 0, 0, 0, entry.amount, -entry.amount] })) : [];
         })
       : [];
     return {
@@ -119,7 +187,9 @@ export function createReportData(
         "Paid",
         ...(report === "Cash-sale report" ? [] : ["Balance"]),
       ],
-      rows: [...tradeRows, ...advanceRows, ...forwardedChequeRows].map(row => report === "Cash-sale report" ? row.slice(0, 9) : row),
+      customerIds: supplier ? undefined : [...tradeRows.map(({ trade }) => trade.contactId), ...advanceRows.map(row => row.contactId), ...forwardedChequeRows.map(row => row.contactId)],
+      supplierIds: supplier ? [...tradeRows.map(({ trade }) => trade.contactId), ...advanceRows.map(row => row.contactId), ...forwardedChequeRows.map(row => row.contactId)] : undefined,
+      rows: [...tradeRows.map(({ row }) => row), ...advanceRows.map(({ row }) => row), ...forwardedChequeRows.map(({ row }) => row)].map(row => report === "Cash-sale report" ? row.slice(0, 9) : row),
     };
   }
   if (report === "Payment report") {
@@ -143,7 +213,7 @@ export function createReportData(
     const through = to || today();
     const age = (date: string) => Math.max(0, Math.floor((Date.parse(`${through}T12:00:00Z`) - Date.parse(`${date}T12:00:00Z`)) / 86400000));
     const contacts = [...s.customers.map(c => ({ ...c, kind: "Customer" })), ...s.suppliers.map(c => ({ ...c, kind: "Supplier" }))];
-    const rows = contacts.map(c => {
+    const contactRows = contacts.map(c => {
       const trades = c.kind === "Customer" ? asOf.invoices : asOf.purchases;
       const buckets = [0, 0, 0, 0];
       const kind = c.kind as "Customer" | "Supplier";
@@ -155,9 +225,9 @@ export function createReportData(
         buckets[days < 30 ? 0 : days < 60 ? 1 : days < 90 ? 2 : 3] += round(due - applied);
       });
       if (credit > 0) buckets[0] -= credit;
-      return [c.kind, c.name, c.company || "", ...buckets.map(round), round(buckets.reduce((n, v) => n + v, 0))];
-    }).filter(row => row[7] !== 0 && matches(row[0], row[1], row[2]));
-    return { columns: ["Type", "Contact", "Company", "Current", "30–59 days", "60–89 days", "90+ days", "Total outstanding"], rows };
+      return { id: c.id, kind, row: [c.kind, c.name, c.company || "", ...buckets.map(round), round(buckets.reduce((n, v) => n + v, 0))] };
+    }).filter(({ row }) => row[7] !== 0 && matches(row[0], row[1], row[2]));
+    return { columns: ["Type", "Contact", "Company", "Current", "30–59 days", "60–89 days", "90+ days", "Total outstanding"], contactIds: contactRows.map(entry => entry.id), contactKinds: contactRows.map(entry => entry.kind), rows: contactRows.map(entry => entry.row) };
   }
   if (report === "Yearly summary") {
     const years = new Set<string>();
@@ -231,7 +301,11 @@ export function createReportData(
     }).filter(r => Number(r[3]));
     return { columns: ["Code", "Account", "Type", "Balance"], rows };
   }
-  if (report === "Unposted bills") return { columns: ["Reference", "Date", "Type", "Contact", "Total"], rows: [...asOf.invoices, ...asOf.purchases].filter(t => t.status === "draft" && inRange(t.date) && matches(t.number, cName(t.contactId, t.number.startsWith("PUR"), t), t.walkInName, t.walkInCompany, t.walkInPhone)).map(t => [t.number, t.date, t.number.startsWith("PUR") ? "Purchase" : "Sale", cName(t.contactId, t.number.startsWith("PUR"), t), total(t)]) };
+  if (report === "Unposted bills") {
+    const bills = [...asOf.invoices.map(trade => ({ trade, kind: "Customer" as const })), ...asOf.purchases.map(trade => ({ trade, kind: "Supplier" as const }))]
+      .filter(({ trade }) => trade.status === "draft" && inRange(trade.date) && matches(trade.number, cName(trade.contactId, trade.number.startsWith("PUR"), trade), trade.walkInName, trade.walkInCompany, trade.walkInPhone));
+    return { columns: ["Reference", "Date", "Type", "Contact", "Total"], contactIds: bills.map(({ trade }) => trade.contactId), contactKinds: bills.map(({ kind }) => kind), rows: bills.map(({ trade, kind }) => [trade.number, trade.date, kind === "Supplier" ? "Purchase" : "Sale", cName(trade.contactId, kind === "Supplier", trade), total(trade)]) };
+  }
   if (report === "Cash-in-hand report" || report === "Cash-flow report") {
     const statement = report === "Cash-in-hand report" ? cashStatement(s, from, to || today()) : cashFlow(s, from, to || today());
     return { columns: ["Measure", "Amount (PKR)"], rows: [["Opening balance", statement.opening], ["Opening adjustments", statement.openingAdjustment], ["Receipts", statement.receipts], ["Payments", statement.payments], ["Net movement", round(statement.receipts - statement.payments)], ["Closing balance", statement.closing]] };
@@ -366,7 +440,7 @@ export function createReportData(
         "Notes",
       ],
       rows: s.expenses
-        .filter((e) => inRange(e.date) && matches(e.category, e.head, e.notes))
+        .filter((e) => inRange(e.date) && (reportCategory === "All categories" || e.category === reportCategory) && matches(e.category, e.head, e.notes))
         .map((e) => [e.date, e.category, e.head, e.amount, e.method, e.notes]),
     };
   if (report === "Profit summary") {

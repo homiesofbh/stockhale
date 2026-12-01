@@ -5,9 +5,11 @@ import { money, balance, type Store, type Trade } from "@/lib/stockwell/model";
 import { Field, Modal, ServerPagination, Table } from "../ui";
 import { GlassSelect } from "../glass-select";
 import { useServerCollection } from "@/lib/stockwell/use-server-collection";
+import { useRecoverableState } from "../ui-state-recovery";
 export function WalkInReview({ s, actor, commit }: { s: Store; actor: Actor; commit: (s: Store, message: string) => void }) {
-  const [reviewing, setReviewing] = useState(""), [error, setError] = useState("");
-  const [customerQuery, setCustomerQuery] = useState("");
+  const [reviewing, setReviewing] = useRecoverableState("walk-in-review.selected-trade", "");
+  const [customerQuery, setCustomerQuery] = useRecoverableState("walk-in-review.customer-query", "");
+  const [error, setError] = useState("");
   const result = useServerCollection<Trade>({ collection: "walkInReview", module: "Billing", pageSize: 20, enabled: actor.role === "owner" });
   const customerPage = useServerCollection<any>({ collection: "customers", module: "Customers", query: customerQuery, pageSize: 20, enabled: !!reviewing });
   const unlinked = result.records, trade = unlinked.find(t => t.id === reviewing);

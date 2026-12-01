@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import type { Dispatch, SetStateAction } from "react";
 import { useServerCollection } from "@/lib/stockwell/use-server-collection";
-import { useState } from "react";
+import { useRecoverableState } from "../ui-state-recovery";
 type Props = {
   canAccess: (module: string) => boolean;
   dashboardPeriod: string;
@@ -37,6 +37,7 @@ type Props = {
   setLines: Dispatch<SetStateAction<Line[]>>;
   setInvoice: Dispatch<SetStateAction<Trade | null>>;
   cName: (id: string, supplier?: boolean) => string;
+  openPartyEntries?: (kind: "Customer" | "Supplier", contactId: string) => void;
   paymentStatus: (t: Trade) => "Credit balance" | "Paid" | "Partial" | "Unpaid" | "Draft" | "Voided";
   cash: number;
   bank: number;
@@ -57,13 +58,14 @@ export function DashboardView({
   setLines,
   setInvoice,
   cName,
+  openPartyEntries,
   paymentStatus,
   cash,
   bank,
   pName,
   manufacturer,
 }: Props) {
-  const [quickProductQuery, setQuickProductQuery] = useState("");
+  const [quickProductQuery, setQuickProductQuery] = useRecoverableState("dashboard.quick-product-query", "");
   const latestInvoices = useServerCollection<Trade>({ collection: "invoices", module: "Sales", pageSize: 5, enabled: canAccess("Billing") });
   const latestPurchases = useServerCollection<Trade>({ collection: "purchases", module: "Inventory", pageSize: 4, enabled: canAccess("Purchases") });
   const latestSales = useServerCollection<Trade>({ collection: "invoices", module: "Sales", pageSize: 4, enabled: canAccess("Sales") });
@@ -254,7 +256,9 @@ export function DashboardView({
                   {t.number}
                   <small>{t.date}</small>
                 </button>,
-                cName(t.contactId),
+                t.contactId && canAccess("Customers") && openPartyEntries
+                  ? <button type="button" className="link" onClick={() => openPartyEntries("Customer", t.contactId!)}>{cName(t.contactId)}</button>
+                  : cName(t.contactId),
                 money(total(t)),
                 <Badge tone={balance(s, t) === 0 ? "green" : "amber"}>
                   {paymentStatus(t)}
@@ -333,7 +337,9 @@ export function DashboardView({
             headers={["Reference", "Supplier", "Amount"]}
             rows={latestPurchases.records.map((t) => [
                 t.number,
-                cName(t.contactId, true),
+                t.contactId && canAccess("Suppliers") && openPartyEntries
+                  ? <button type="button" className="link" onClick={() => openPartyEntries("Supplier", t.contactId!)}>{cName(t.contactId, true)}</button>
+                  : cName(t.contactId, true),
                 money(total(t)),
               ])}
           />

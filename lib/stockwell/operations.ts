@@ -3,7 +3,9 @@ import { chartAccounts } from "./accounts";
 import { bankBalanceSummary, bankStatement, saveBankVoucher } from "./bank-vouchers";
 import { saveJournal } from "./journals";
 export type Actor = { id: string; name?: string; role: "owner" | "member"; modules?: string[] };
-export type TradeCorrection = { id: string; tradeId: string; kind: "Sale" | "Purchase"; date: string; reason: string; actorId: string; occurredAt: string; before: Trade; after: Trade };
+export type TradeReversalChoice = { disposition: "incorrect" | "retained-credit" | "refunded"; refundAmount?: number; date?: string; method?: string; financialAccountId?: string; refundPaymentId?: string; advancePaymentId?: string };
+export type TradeReversalSettlement = { disposition: TradeReversalChoice["disposition"]; originalPaid: number; refundAmount: number; retainedAmount: number; date: string; method?: string; financialAccountId?: string; refundPaymentId?: string; advancePaymentId?: string };
+export type TradeCorrection = { id: string; tradeId: string; kind: "Sale" | "Purchase"; date: string; reason: string; actorId: string; occurredAt: string; before: Trade; after: Trade; settlement?: TradeReversalSettlement };
 export type ChequeEvent = { id: string; paymentId: string; date: string; status: "cleared" | "bounced" | "cancelled"; accountId: string; reason: string; actorId: string; occurredAt: string };
 export const cashChequeSettlement = "cash";
 export type DailyClose = { actorName?: string; summary?: { sales: number; purchases: number; expenses: number; openingCash: number; cashReceipts: number; cashPayments: number; bankClosing: number; bankBalances: { id: string; name: string; closing: number }[]; production?: { runs: number; materialCost: number; outputs: { productId: string; quantity: number; value: number }[]; ingredients: { productId: string; quantity: number; cost: number }[] } }; id: string; date: string; status: "closed" | "reopened"; expected: number; counted: number; variance: number; explanation: string; actorId: string; closedAt: string; reopenedAt?: string; reopenedBy?: string; reopenReason?: string };
@@ -47,7 +49,7 @@ export function tradeDateAllowed(date: string, actor: Actor, occurredAt = new Da
   const businessDate = today(new Date(occurredAt));
   return validDate(date) && date <= businessDate && (actor.role === "owner" || (kind === "Sale" ? date === businessDate : date >= previousDate(businessDate, 2)));
 }
-export function correctTrade(s: Store, kind: "Sale" | "Purchase", replacement: Trade, reason: string, actor: Actor, date = today()): Store {
+export function correctTrade(s: Store, kind: "Sale" | "Purchase", replacement: Trade, reason: string, actor: Actor, date = today(), reversalChoice?: TradeReversalChoice): Store {
   check(actor.role === "owner", "Only the workspace owner can correct posted bills.");
   check(!!reason.trim(), "A correction reason is required.");
   const key = kind === "Sale" ? "invoices" : "purchases", old = s[key].find(t => t.id === replacement.id);
@@ -57,6 +59,27 @@ export function correctTrade(s: Store, kind: "Sale" | "Purchase", replacement: T
   check(date >= old!.date && date <= today(), "Correction date must be on or after the bill date and no later than today.");
   check(["id", "number", "date", "contactId", "method", "financialAccountId", "createdAt", "postedAt", "replacementOf"].every(k => (old as any)[k] === (replacement as any)[k]), "Bill identity, date, customer/supplier, and payment account cannot change after posting.");
   check(replacement.status === "void" || replacement.status === "posted" || !replacement.status, "Invalid correction status.");
+  let settlement: TradeReversalSettlement | undefined;
+  if (replacement.status === "void" && round(old!.paid) > 0) {
+    check(!!reversalChoice, "Choose whether the original payment was incorrect, retained as party credit, or actually refunded.");
+    const originalPaid = round(old!.paid);
+    const refundAmount = reversalChoice!.disposition === "refunded" ? round(reversalChoice!.refundAmount ?? originalPaid) : 0;
+    const retainedAmount = reversalChoice!.disposition === "incorrect" ? 0 : round(originalPaid - refundAmount);
+    check(["incorrect", "retained-credit", "refunded"].includes(reversalChoice!.disposition), "Choose a valid paid-bill reversal settlement.");
+    check(reversalChoice!.disposition !== "refunded" || refundAmount > 0 && refundAmount <= originalPaid, "Enter a refund amount above zero and no greater than the original paid amount.");
+    check(retainedAmount >= 0, "Refund amount cannot exceed the original paid amount.");
+    check(retainedAmount === 0 || !!old!.contactId, "Retained credit requires a saved customer or supplier account.");
+    const settlementDate = reversalChoice!.date || date;
+    if (refundAmount > 0) {
+      check(validDate(settlementDate) && settlementDate >= old!.date && settlementDate <= today(), "Refund date must be on or after the original bill date and no later than today.");
+      requireOpenDate(s, settlementDate);
+      const refundMethod = reversalChoice!.method || old!.method;
+      check(refundMethod === "Cash" || refundMethod === "Bank" || (s.financialAccounts || []).some(account => account.name === refundMethod && account.active !== false), "Choose Cash or an active bank/wallet account for the refund.");
+    }
+    settlement = { disposition: reversalChoice!.disposition, originalPaid, refundAmount, retainedAmount, date: settlementDate,
+      ...(refundAmount > 0 ? { method: reversalChoice!.method || old!.method, financialAccountId: reversalChoice!.financialAccountId, refundPaymentId: reversalChoice!.refundPaymentId || uid() } : {}),
+      ...(retainedAmount > 0 ? { advancePaymentId: reversalChoice!.advancePaymentId || uid() } : {}) };
+  } else if (reversalChoice) check(replacement.status === "void" && old!.paid === 0, "A settlement disposition only applies to a paid bill reversal.");
   if (replacement.status !== "void") {
     for (const line of replacement.lines) {
       validateTradeQuantity(line, s.products.find(product => product.id === line.productId));
@@ -82,8 +105,19 @@ export function correctTrade(s: Store, kind: "Sale" | "Purchase", replacement: T
     const cost = lines?.length ? round(lines.reduce((n, l) => n + l.qty * l.price, 0) / lines.reduce((n, l) => n + l.qty, 0)) : old!.costBefore?.[p.id] ?? p.cost;
     return { ...p, cost };
   }) : s.products;
-  const correction: TradeCorrection = { id: uid(), tradeId: old!.id, kind, date, reason: reason.trim(), actorId: actor.id, occurredAt: new Date().toISOString(), before: old!, after };
-  const corrected = { ...s, [key]: s[key].map(t => t.id === old!.id ? after : t), products, movements: [...s.movements, ...moves], corrections: [...(s.corrections || []), correction] };
+  const correction: TradeCorrection = { id: uid(), tradeId: old!.id, kind, date, reason: reason.trim(), actorId: actor.id, occurredAt: new Date().toISOString(), before: old!, after, ...(settlement ? { settlement } : {}) };
+  let corrected: Store = { ...s, [key]: s[key].map(t => t.id === old!.id ? after : t), products, movements: [...s.movements, ...moves], corrections: [...(s.corrections || []), correction] };
+  if (settlement?.retainedAmount) corrected = recordPayment(corrected, {
+    id: settlement.advancePaymentId!, date: settlement.date || date, kind: kind === "Sale" ? "Customer" : "Supplier", contactId: old!.contactId,
+    tradeId: "", advance: true, reversalOfCorrectionId: correction.id, amount: settlement.retainedAmount,
+    method: "Credit adjustment", head: kind === "Sale" ? "Customer payments" : "Supplier payments", notes: `Retained credit from reversal of ${old!.number}`,
+  });
+  if (settlement?.refundAmount) corrected = recordPayment(corrected, {
+    id: settlement.refundPaymentId!, date: settlement.date, kind: kind === "Sale" ? "Customer" : "Supplier", contactId: old!.contactId,
+    tradeId: "", accountLevel: true, reversalOfCorrectionId: correction.id, amount: -settlement.refundAmount,
+    method: settlement.method!, financialAccountId: settlement.financialAccountId, head: kind === "Sale" ? "Customer payments" : "Supplier payments",
+    notes: `Actual refund for reversed ${old!.number}`,
+  });
   return excessPaid > 0 ? recordPayment(corrected, {
     id: uid(), date, kind: kind === "Sale" ? "Customer" : "Supplier", contactId: old!.contactId,
     tradeId: "", advance: true, amount: excessPaid, method: old!.method,
@@ -287,7 +321,7 @@ export function linkLegacyWalkIn(s: Store, tradeId: string, customerId: string, 
   return { ...s, customers: s.customers.some(c => c.id === customer!.id) ? s.customers : [...s.customers, customer!], invoices: s.invoices.map(t => t.id === tradeId ? { ...t, contactId: customer!.id } : t), payments: s.payments.map(p => p.tradeId === tradeId ? { ...p, contactId: customer!.id } : p), walkInLinks: [...(s.walkInLinks || []), link] };
 }
 
-export function unpostTrade(s: Store, kind: "Sale" | "Purchase", replacement: Trade, reason: string, actor: Actor, date = today()): Store {
-  const reversed = correctTrade(s, kind, { ...replacement, status: "void" }, reason, actor, date);
+export function unpostTrade(s: Store, kind: "Sale" | "Purchase", replacement: Trade, reason: string, actor: Actor, date = today(), reversalChoice?: TradeReversalChoice): Store {
+  const reversed = correctTrade(s, kind, { ...replacement, status: "void" }, reason, actor, date, reversalChoice);
   return recordTrade(reversed, kind, { ...replacement, id: uid(), number: "", date, status: "draft", postedAt: undefined, paid: 0, replacementOf: replacement.id, createdBy: actor.id, createdByName: actor.name, previousNumbers: undefined });
 }

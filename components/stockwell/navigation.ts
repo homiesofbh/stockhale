@@ -14,6 +14,7 @@ import {
   Users,
   Wallet,
   Factory,
+  ReceiptText,
 } from "lucide-react";
 export type Module =
   | "Dashboard"
@@ -30,6 +31,8 @@ export type Module =
   | "Reports"
   | "Closing"
   | "Production"
+  | "Employees"
+  | "Vouchers"
   | "Settings"
   | "Notifications";
 export const nav: {
@@ -50,6 +53,8 @@ export const nav: {
   { name: "Reports", icon: CircleDollarSign },
   { name: "Closing", icon: CalendarCheck },
   { name: "Production", icon: Factory },
+  { name: "Employees", icon: Users },
+  { name: "Vouchers", icon: ReceiptText },
 ];
 export const descriptions: Record<Module, string> = {
   Settings: "Manage your business profile and team.",
@@ -68,4 +73,6 @@ export const descriptions: Record<Module, string> = {
   Reports: "Turn your daily records into a clearer business picture.",
   Closing: "Reconcile the cash drawer and close each business day safely.",
   Production: "Turn ingredient stock into finished goods with recipes and batch records.",
+  Employees: "Maintain employee details and a calendar of business holidays.",
+  Vouchers: "Review financial activity and open linked sales or purchase bills.",
 };

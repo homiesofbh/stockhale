@@ -1,6 +1,6 @@
 "use client";
 import { type Module } from "@/components/stockwell/navigation";
-import { Field } from "@/components/stockwell/ui";
+import { Field, NumericInput} from "@/components/stockwell/ui";
 import { saveContact, uid, type Contact, type Store } from "@/lib/stockwell/model";
 import type { Dispatch, SetStateAction } from "react";
 import { type FormEvent } from "react";
@@ -79,7 +79,7 @@ export function ContactForm({
         </Field>
         <Field label="Sales-tax registration (optional)"><input name="salesTaxNumber" defaultValue={editContact?.salesTaxNumber || ""} /></Field>
         <div className="form-wide"><Field label="Description (optional)"><textarea name="description" defaultValue={editContact?.description || ""} maxLength={2000} /></Field></div>
-        <Field label="Opening balance (optional)"><input name="openingBalance" type="number" min="0" step="0.01" defaultValue={editContact?.openingBalance || 0} /></Field>
+        <Field label="Opening balance (optional)"><NumericInput name="openingBalance" min="0" step="0.01" defaultValue={editContact?.openingBalance || 0} /></Field>
         <Field label="Opening balance date"><input name="openingBalanceDate" type="date" defaultValue={editContact?.openingBalanceDate || ""} /></Field>
       </div>
       {module === "Customers" && <p className="form-hint">Only a customer or company name is required. Walk-in bills automatically create or link a customer record.</p>}

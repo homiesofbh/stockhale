@@ -85,6 +85,9 @@ export async function GET(request: Request) {
           category: params.get("category") || "All",
           status: params.get("status") || "All",
           paymentMethod: params.get("paymentMethod") || "All",
+          snapshotDate: params.get("snapshotDate") || "",
+          sortBy: params.get("sortBy") || "",
+          sortDirection: params.get("sortDirection") === "desc" ? "desc" : "asc",
           contactId: params.get("contactId") || "",
           postedOnly: params.get("postedOnly") === "1",
           noContactOnly: params.get("noContactOnly") === "1",
@@ -102,7 +105,8 @@ export async function GET(request: Request) {
           query: params.get("q") || "", from: params.get("from") || "", to: params.get("to") || "",
           status: params.get("status") || "All", paymentMethod: params.get("paymentMethod") || "All",
           report: params.get("name") || "Billing report", reportContact: params.get("contact") || "",
-          reportProduct: params.get("product") || "", manufacturer: params.get("manufacturer") === "1",
+          reportProduct: params.get("product") || "", reportCategory: params.get("category") || "All categories", manufacturer: params.get("manufacturer") === "1",
+          sortBy: params.get("sortBy") || "", sortDirection: params.get("sortDirection") === "desc" ? "desc" : "asc",
           page: Number(params.get("page") || 1), pageSize: Number(params.get("pageSize") || 25), all: params.get("all") === "1",
         }), { headers: sessionHeaders(authHeaders) });
       }

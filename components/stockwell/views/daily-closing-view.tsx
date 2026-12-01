@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { BankVoucherForm } from "../forms/bank-voucher-form";
 import { GlassSelect } from "../glass-select";
-import { Modal, ServerPagination } from "../ui";
+import { Modal, ServerPagination, NumericInput} from "../ui";
 import {
   cashStatement,
   closeDay,
@@ -14,6 +14,7 @@ import { bankStatement, nextBankVoucherNumber } from "@/lib/stockwell/bank-vouch
 import { money, profit, round, today, uid, type Store } from "@/lib/stockwell/model";
 import { Badge, Field, InfoTip, Table } from "../ui";
 import { useServerCollection } from "@/lib/stockwell/use-server-collection";
+import { useRecoverableState } from "../ui-state-recovery";
 
 export function DailyClosingView({
   s,
@@ -37,15 +38,15 @@ export function DailyClosingView({
       timeZone: "Asia/Karachi",
     }).format(new Date(Date.UTC(year, month - 1, day, 12)));
   };
-  const [date, setDate] = useState(today());
+  const [date, setDate] = useRecoverableState("closing.date", today());
   const [error, setError] = useState("");
-  const [reopening, setReopening] = useState("");
+  const [reopening, setReopening] = useRecoverableState("closing.reopening", "");
   const [reopenError, setReopenError] = useState("");
   const [reopenBusy, setReopenBusy] = useState(false);
-  const [counted, setCounted] = useState("");
-  const [unknownReason, setUnknownReason] = useState(false);
-  const [depositOpen, setDepositOpen] = useState(false);
-  const [closingStatus, setClosingStatus] = useState("All");
+  const [counted, setCounted] = useRecoverableState("closing.counted", "");
+  const [unknownReason, setUnknownReason] = useRecoverableState("closing.unknown-reason", false);
+  const [depositOpen, setDepositOpen] = useRecoverableState("closing.deposit-open", false);
+  const [closingStatus, setClosingStatus] = useRecoverableState("closing.status", "All");
   const closeHistory = useServerCollection<DailyClose>({ collection: "dailyCloses", query, status: closingStatus, pageSize: 20 });
   const productionPage = useServerCollection<any>({ collection: "productionRuns", from: date, to: date, pageSize: 15 });
   useEffect(() => {
@@ -235,9 +236,8 @@ export function DailyClosingView({
         >
           <div className="form-grid">
             <Field label="Counted cash in drawer (cash in hand, PKR)">
-              <input
+              <NumericInput
                 name="counted"
-                type="number"
                 min="0"
                 step="0.01"
                 required
