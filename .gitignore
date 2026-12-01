@@ -387,6 +387,7 @@ lib/stockwell/*
 !lib/stockwell/recovery.ts
 !lib/stockwell/attachments.ts
 !lib/stockwell/attachment-client.ts
+!lib/stockwell/notification-format.ts
 !lib/stockwell/cache-migrations.ts
 !lib/stockwell/request-body.ts
 !lib/stockwell/workspace-request.ts
