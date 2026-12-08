@@ -131,6 +131,32 @@ test('report print summaries calculate posted business totals from the full resu
  assert.equal(inventorySummary[1].value, '12');
  assert.match(inventorySummary[2].value, /60/);
 });
+test('damage report filters damaged stock, exposes saved cost values, and keeps product links aligned through sorting and paging', () => {
+ let s = fixture();
+ s = m.saveProduct(s, { id: 'p2', name: 'Linen', sku: 'P2', barcode: '', category: 'General', cost: 8, price: 12, low: 0 }, 10);
+ s = m.recordReturn(s, { id: 'damage-cloth', date: day, kind: 'Damaged stock', tradeId: '', productId: 'p', qty: 1.25, amount: 0, cost: 5, reason: 'Water damage' });
+ s = m.recordReturn(s, { id: 'damage-linen', date: day, kind: 'Damaged stock', tradeId: '', productId: 'p2', qty: 2, amount: 0, cost: 8, reason: 'Torn packaging' });
+ s = m.recordTrade(s, 'Sale', bill({ id: 'sale-for-return', date: day }));
+ s = m.recordReturn(s, { id: 'sales-return', date: day, kind: 'Sales return', tradeId: 'sale-for-return', productId: 'p', qty: 1, amount: 10, cost: 5, reason: 'Customer return' });
+ const report = r.createReportData(s, opts('Damage report', day, day));
+ assert.deepEqual(report.columns, ['Damage', 'Date', 'Product', 'Quantity', 'Unit', 'Recorded unit cost', 'Damage value', 'Reason']);
+ assert.deepEqual(report.productIds, ['p2', 'p']);
+ assert.deepEqual(report.rows.map(row => row[2]), ['Linen', 'Cloth']);
+ assert.equal(report.rows.length, 2);
+ const sorted = r.sortReportData(report, 'Product', 'asc');
+ assert.deepEqual(sorted.productIds, ['p', 'p2']);
+ const page = r.paginateReportData(sorted, 1, 1);
+ assert.deepEqual(page.productIds, ['p2']);
+ assert.deepEqual(page.rows[0], ['RTN-00002', day, 'Linen', 2, 'piece', 8, 16, 'Torn packaging']);
+ const summary = r.reportPrintSummary('Damage report', report);
+ assert.deepEqual(summary.map(item => item.label), ['Damage entries', 'Damaged quantity', 'Recorded damage value']);
+ assert.equal(summary[0].value, '2');
+ assert.equal(summary[1].value, '3.25 piece');
+ assert.match(summary[2].value, /22\.25/);
+ const filtered = r.createReportData(s, { ...opts('Damage report', day, day), reportProduct: 'p' });
+ assert.deepEqual(filtered.productIds, ['p']);
+ assert.equal(filtered.rows.length, 1);
+});
 test('expense reports filter by selected category', () => {
  const s = { ...fixture(), expenses: [
   { id: 'rent', date: day, category: 'Rent', head: 'Operating expenses', amount: 100, method: 'Cash', notes: '' },

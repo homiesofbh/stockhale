@@ -28,7 +28,18 @@ import {
   type RecordFilters,
 } from "./record-selectors";
 
-export type ReportData = { columns: string[]; rows: unknown[][]; customerIds?: string[]; supplierIds?: string[]; contactIds?: (string | undefined)[]; contactKinds?: ("Customer" | "Supplier" | undefined)[]; contactSummary?: { business: number; payments: number; outstanding: number }; summary?: ReportPrintSummaryItem[]; expenseCategoryTotals?: Record<string, number> };
+export type ReportData = { columns: string[]; rows: unknown[][]; productIds?: (string | undefined)[]; customerIds?: string[]; supplierIds?: string[]; contactIds?: (string | undefined)[]; contactKinds?: ("Customer" | "Supplier" | undefined)[]; contactSummary?: { business: number; payments: number; outstanding: number }; summary?: ReportPrintSummaryItem[]; expenseCategoryTotals?: Record<string, number> };
+
+export const reportNames = [
+  "Cash-in-hand report", "Bank-balance report", "Cash Flow / Fund Movement Report",
+  "Unposted bills", "Billing report", "Sales report", "Cash-sale report", "Credit-sale report",
+  "Purchase report", "Inventory report", "Damage report",
+  "Stock movement report", "Stock aging report", "Daily cash sheet", "Expense report",
+  "Payment report", "Customer business report", "Customer ledger", "Supplier ledger",
+  "Receivables report", "Payables report", "Partner capital report", "Account aging report",
+  "Yearly summary", "Trial balance", "Profit & Loss Report", "Balance sheet",
+  "Accounts Head report", "Date-wise transaction report",
+] as const;
 
 export function sortReportData(data: ReportData, columnName: string, direction: "asc" | "desc"): ReportData {
   const column = data.columns.indexOf(columnName);
@@ -44,6 +55,7 @@ export function sortReportData(data: ReportData, columnName: string, direction: 
   return {
     ...data,
     rows: order.map(index => data.rows[index]),
+    productIds: data.productIds ? order.map(index => data.productIds![index]) : undefined,
     customerIds: data.customerIds ? order.map(index => data.customerIds![index]) : undefined,
     supplierIds: data.supplierIds ? order.map(index => data.supplierIds![index]) : undefined,
     contactIds: data.contactIds ? order.map(index => data.contactIds![index]) : undefined,
@@ -56,6 +68,7 @@ export function paginateReportData(data: ReportData, offset: number, pageSize: n
   return {
     ...data,
     rows: data.rows.slice(offset, offset + pageSize),
+    productIds: slice(data.productIds),
     customerIds: slice(data.customerIds),
     supplierIds: slice(data.supplierIds),
     contactIds: slice(data.contactIds),
@@ -73,6 +86,21 @@ export function reportPrintSummary(report: string, data: ReportData): ReportPrin
   ];
   if (report === "Expense report") return [{ label: "Expense entries", value: String(data.rows.length) }, { label: "Total expenses", value: money(sumColumn("Amount")) }];
   if (report === "Inventory report") return [{ label: "Products", value: String(data.rows.length) }, { label: "Units in stock", value: sumColumn("Stock").toLocaleString("en-PK") }, { label: "Inventory value", value: money(sumColumn("Inventory value")) }];
+  if (report === "Damage report") {
+    const quantities = new Map<string, number>();
+    data.rows.forEach(row => {
+      const unitIndex = data.columns.indexOf("Unit");
+      const quantityIndex = data.columns.indexOf("Quantity");
+      const unit = String(unitIndex >= 0 ? row[unitIndex] || "piece" : "piece");
+      quantities.set(unit, (quantities.get(unit) || 0) + Number(quantityIndex >= 0 ? row[quantityIndex] || 0 : 0));
+    });
+    const totalQuantity = [...quantities].map(([unit, quantity]) => `${quantity.toLocaleString("en-PK")} ${unit}`).join(" · ") || "0";
+    return [
+      { label: "Damage entries", value: String(data.rows.length) },
+      { label: "Damaged quantity", value: totalQuantity },
+      { label: "Recorded damage value", value: money(sumColumn("Damage value")) },
+    ];
+  }
   if (report === "Product & inventory report") return [{ label: "Products", value: String(data.rows.length) }, { label: "Units sold", value: sumColumn("Units sold").toLocaleString("en-PK") }, { label: "Sales", value: money(sumColumn("Sales")) }, { label: "Gross profit", value: money(sumColumn("Gross profit")) }];
   if (["Profit & Loss Report", "Profit summary", "Income statement"].includes(report)) return data.rows.map(row => ({ label: String(row[0]), value: money(Number(row[1]) || 0) }));
   if (report === "Cash Flow / Fund Movement Report") {
@@ -342,9 +370,12 @@ export function createReportData(
         "Low-stock threshold",
         "Maximum-stock threshold",
       ],
-      rows: s.products
-        .filter((p) => (!reportProduct || p.id === reportProduct) && matches(p.name, p.sku, p.category))
-        .map((p) => [
+      ...(() => {
+        const products = s.products
+          .filter((p) => (!reportProduct || p.id === reportProduct) && matches(p.name, p.sku, p.category));
+        return {
+          productIds: products.map(product => product.id),
+          rows: products.map((p) => [
           p.sku,
           p.name,
           p.category,
@@ -359,8 +390,32 @@ export function createReportData(
           round(stock(s, p.id) * p.cost),
           p.low,
           p.maximum ?? "",
-        ]),
+          ]),
+        };
+      })(),
     };
+  if (report === "Damage report") {
+    const damageEntries = s.returns
+      .filter(entry => entry.kind === "Damaged stock" && inRange(entry.date))
+      .filter(entry => !reportProduct || entry.productId === reportProduct)
+      .filter(entry => matches(entry.number, entry.date, pName(entry.productId), entry.reason))
+      .slice()
+      .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0) || String(b.number || b.id).localeCompare(String(a.number || a.id), undefined, { numeric: true }));
+    return {
+      productIds: damageEntries.map(entry => entry.productId),
+      columns: ["Damage", "Date", "Product", "Quantity", "Unit", "Recorded unit cost", "Damage value", "Reason"],
+      rows: damageEntries.map(entry => [
+        entry.number || "—",
+        entry.date,
+        pName(entry.productId),
+        entry.qty,
+        s.products.find(product => product.id === entry.productId)?.unit || "piece",
+        entry.cost,
+        round(entry.qty * entry.cost),
+        entry.reason,
+      ]),
+    };
+  }
   if (report === "Production ledger" || report === "Production report") {
     const rows = (s.productionRuns || []).filter(run => inRange(run.date) && (!reportProduct || run.outputProductId === reportProduct || run.ingredients.some(item => item.productId === reportProduct)) && matches(run.reference, run.recipeName, run.actorName, pName(run.outputProductId), ...run.ingredients.map(item => pName(item.productId))))
       .slice().sort((a, b) => a.date.localeCompare(b.date) || a.reference.localeCompare(b.reference))

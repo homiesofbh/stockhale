@@ -1074,6 +1074,7 @@ export function WorkspaceApp() {
                             status={status}
                             paymentMethod={paymentMethod}
                             openPartyEntries={openPartyEntries}
+                            openProduct={canAccess("Inventory") ? inspectProduct : undefined}
                             canAccessParty={(kind) =>
                               canAccess(
                                 kind === "Supplier" ? "Suppliers" : "Customers",

@@ -8,7 +8,7 @@ import { money, type Contact, type Product, type Store } from "@/lib/stockwell/m
 import { ArrowDown, ArrowDownUp, ArrowUp, FileText } from "lucide-react";
 import type { Dispatch, SetStateAction } from "react";
 import { useEffect, useState } from "react";
-import { buildReportPrintHtml, reportPrintSummary, type ReportData } from "@/lib/stockwell/reports";
+import { buildReportPrintHtml, reportNames, reportPrintSummary, type ReportData } from "@/lib/stockwell/reports";
 import { useServerCollection } from "@/lib/stockwell/use-server-collection";
 import { useRecoverableState } from "../ui-state-recovery";
 
@@ -40,6 +40,7 @@ type Props = {
   status: string;
   paymentMethod: string;
   openPartyEntries?: (kind: "Customer" | "Supplier", contactId: string) => void;
+  openProduct?: (productId: string) => void;
   canAccessParty: (kind: "Customer" | "Supplier") => boolean;
   samplePreview?: boolean;
   sampleReportResult?: ReportData;
@@ -59,6 +60,7 @@ export function ReportsView({
   status,
   paymentMethod,
   openPartyEntries,
+  openProduct,
   canAccessParty,
   samplePreview = false,
   sampleReportResult,
@@ -74,7 +76,7 @@ export function ReportsView({
   const [reportProductQuery, setReportProductQuery] = useRecoverableState("reports.product-query", "");
   const [expenseCategory, setExpenseCategory] = useRecoverableState("reports.expense-category", "All categories");
   const reportContacts = useServerCollection<Contact>({ collection: report === "Supplier ledger" ? "suppliers" : "customers", module: report === "Supplier ledger" ? "Suppliers" : "Customers", query: reportContactQuery, pageSize: 10, enabled: ["Customer business report", "Customer ledger", "Supplier ledger"].includes(report) });
-  const reportProducts = useServerCollection<Product>({ collection: "products", query: reportProductQuery, pageSize: 10, enabled: report === "Stock movement report" || report === "Production ledger" });
+  const reportProducts = useServerCollection<Product>({ collection: "products", query: reportProductQuery, pageSize: 10, enabled: report === "Stock movement report" || report === "Production ledger" || report === "Damage report" });
   const makeParams = (all = false) => new URLSearchParams({ report: "1", q: query, from, to, status, paymentMethod, name: report, contact: reportContact, product: reportProduct, category: expenseCategory, manufacturer: manufacturer ? "1" : "0", page: String(page), pageSize: "25", ...(reportSort ? { sortBy: reportSort.column, sortDirection: reportSort.direction } : {}), ...(all ? { all: "1" } : {}) });
   useEffect(() => { setPage(1); }, [query, from, to, status, paymentMethod, report, reportContact, reportProduct, expenseCategory, reportSort?.column, reportSort?.direction]);
   useEffect(() => {
@@ -127,42 +129,12 @@ export function ReportsView({
                 setReportContact("");
               }}
             >
-              {[
-                "Cash-in-hand report",
-                "Bank-balance report",
-                "Cash Flow / Fund Movement Report",
-                "Unposted bills",
-                "Billing report",
-                "Sales report",
-                "Cash-sale report",
-                "Credit-sale report",
-                "Purchase report",
-                "Inventory report",
-                "Stock movement report",
-                ...(manufacturer ? ["Production ledger"] : []),
-                "Stock aging report",
-                "Daily cash sheet",
-                "Expense report",
-                "Customer business report",
-                "Customer ledger",
-                "Supplier ledger",
-                "Receivables report",
-                "Payables report",
-                "Payment report",
-                "Partner capital report",
-                "Account aging report",
-                "Yearly summary",
-                "Trial balance",
-                "Profit & Loss Report",
-                "Balance sheet",
-                "Accounts Head report",
-                "Date-wise transaction report",
-              ].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" })).map((r) => (
+              {[...reportNames, ...(manufacturer ? ["Production ledger"] : [])].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" })).map((r) => (
                 <option key={r}>{r}</option>
               ))}
             </GlassSelect>
           </Field>
-          {(report === "Stock movement report" || report === "Production ledger") && <Field label={report === "Production ledger" ? "Production product" : "Product stock history"}><div className="server-select-field"><GlassSelect aria-label={report === "Production ledger" ? "Production product" : "Product stock history"} value={reportProduct} onValueChange={setReportProduct}><option value="">All products</option>{reportProducts.records.map(product => <option key={product.id} value={product.id}>{product.name} · {product.sku}</option>)}</GlassSelect><input type="search" aria-label="Search report products" placeholder="Search products…" value={reportProductQuery} onChange={event => setReportProductQuery(event.target.value)} /><ServerPagination page={reportProducts.page} pageCount={reportProducts.pageCount} count={reportProducts.count} pageSize={reportProducts.pageSize} setPage={reportProducts.setPage} /></div></Field>}
+          {(report === "Stock movement report" || report === "Production ledger" || report === "Damage report") && <Field label={report === "Production ledger" ? "Production product" : report === "Damage report" ? "Filter by product" : "Product stock history"}><div className="server-select-field"><GlassSelect aria-label={report === "Production ledger" ? "Production product" : report === "Damage report" ? "Filter damage report by product" : "Product stock history"} value={reportProduct} onValueChange={setReportProduct}><option value="">All products</option>{reportProducts.records.map(product => <option key={product.id} value={product.id}>{product.name} · {product.sku}</option>)}</GlassSelect><input type="search" aria-label="Search report products" placeholder="Search products…" value={reportProductQuery} onChange={event => setReportProductQuery(event.target.value)} /><ServerPagination page={reportProducts.page} pageCount={reportProducts.pageCount} count={reportProducts.count} pageSize={reportProducts.pageSize} setPage={reportProducts.setPage} /></div></Field>}
           {report === "Expense report" && <Field label="Expense category"><GlassSelect aria-label="Expense category" value={expenseCategory} onValueChange={setExpenseCategory}><option>All categories</option>{s.expenseCategories.map(category => <option key={category}>{category}</option>)}</GlassSelect></Field>}
           {["Customer business report", "Customer ledger", "Supplier ledger"].includes(report) && (
             <Field
@@ -222,6 +194,8 @@ export function ReportsView({
             <p>
               {report === "Inventory report"
                 ? "Current stock snapshot. Date filters do not change this report."
+                : report === "Damage report"
+                  ? "Damaged stock recorded in Returns & Damage during the selected date range. Value uses the recorded unit cost."
                 : report === "Trial balance"
                   ? "Point-in-time account balances through the end date. The start date does not affect this report."
                 : report === "Daily cash sheet"
@@ -253,10 +227,13 @@ export function ReportsView({
                   : column === "Contact" ? reportResult.contactKinds?.[rowIndex] : undefined;
                 const contactId = kind === "Customer" ? reportResult.customerIds?.[rowIndex]
                   : kind === "Supplier" ? reportResult.supplierIds?.[rowIndex] : reportResult.contactIds?.[rowIndex];
+                const productId = reportResult.productIds?.[rowIndex];
                 return kind && contactId && canAccessParty(kind) && openPartyEntries
                   ? <button className="link" onClick={() => openPartyEntries(kind, contactId)}>{String(v)}</button>
+                  : column === "Product" && productId && openProduct
+                    ? <button type="button" className="link" onClick={() => openProduct(productId)}>{String(v)}</button>
                   : typeof v === "number"
-                    ? v.toLocaleString("en-PK", { maximumFractionDigits: 2 })
+                    ? v.toLocaleString("en-PK", { maximumFractionDigits: ["Stock", "Quantity", "Quantity change", "Running balance"].includes(column) ? 3 : 2 })
                     : String(v);
               })()
             ),

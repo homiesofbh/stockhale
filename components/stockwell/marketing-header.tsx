@@ -14,7 +14,7 @@ export function MarketingHeader({
   const [clientAuthenticated, setClientAuthenticated] = useState(false);
 
   useEffect(() => {
-    if (isAuthenticated !== undefined) return;
+    if (isAuthenticated) return;
     try {
       setClientAuthenticated(Boolean(localStorage.getItem("stockhale.active")));
     } catch {
@@ -22,7 +22,7 @@ export function MarketingHeader({
     }
   }, [isAuthenticated]);
 
-  const loggedIn = isAuthenticated ?? clientAuthenticated;
+  const loggedIn = Boolean(isAuthenticated) || clientAuthenticated;
 
   return (
     <header className="marketing-header">

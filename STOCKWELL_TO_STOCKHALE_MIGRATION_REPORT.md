@@ -1,11 +1,12 @@
 # Stockwell → StockHale Migration Report
 
-**Date:** 2026-12-01  
-**Status:** Partial migration completed; full parity and deployment acceptance are not yet met.
+**Date:** 2026-12-08
+
+**Status:** Functional migration is implemented against the last locally available Stockwell baseline; full parity, authenticated browser validation, and latest Vercel deployment readiness remain unverified.
 
 ## 1. Executive summary
 
-Audited the target against Stockwell source HEAD `40c5aa2` on 2026-12-01, including the latest committed return-refund preview and product-stock availability changes. Ported or repaired functional improvements, with UI recovery and full parity still partial:
+The original comparison used Stockwell source HEAD `40c5aa2` on 2026-12-01, including the return-refund preview and product-stock availability changes. On 2026-12-08, the Stockwell checkout remains clean at `40c5aa2`; its remote is one commit ahead, but this environment cannot fetch that private source repository (GitHub API returned 404 and direct Git access is unavailable). Therefore, parity against later Stockwell commits is not certified. StockHale `main` is clean at `52b4435`; subsequent StockHale commits are preserved. Ported or repaired functional improvements, with UI recovery and full parity still partial:
 
 - Added Stockwell’s text-backed numeric input behavior to 35 numeric controls across 15 StockHale forms/views, keeping StockHale’s existing markup, CSS, labels, and workflows.
 - Added the owner-only employee directory and holiday calendar, with member snapshots masked and member sync unable to overwrite private employee data. This uses StockHale normalized records and requires no SQL migration.
@@ -28,8 +29,8 @@ StockHale already has substantial synchronization safeguards (ordered event IDs,
 
 | Role | Checkout | Git state at audit | Result |
 |---|---|---|---|
-| Stockwell source | `/Users/userr/Documents/Codes/Product Management System/stockwell` | `main`, clean at `40c5aa2` (`Add refund preview and enhance payment handling in ReturnForm; update TradeProductSearch for stock availability`); one commit beyond `478671e` | Read-only reference; source remained untouched |
-| StockHale target | `/Users/userr/Documents/Codes/Product Management System/stockhale-vercel` | `codex/notification-format-build-fix`, based on remote `main` at `305e8c2`, with the formatter fix cherry-picked locally | Preview branch passes local unit, typecheck, and Webpack build checks; push and PR creation are in progress; no merge or production deployment |
+| Stockwell source | `/Users/userr/Documents/Codes/Product Management System/stockwell` | `main`, clean at local HEAD `40c5aa2`; local remote-tracking state says one commit behind origin | Read-only reference; no source changes. Latest remote source could not be fetched, so later parity is unverified |
+| StockHale target | `/Users/userr/Documents/Codes/Product Management System/stockhale-vercel` | `main`, clean and aligned with `origin/main` at `52b4435` | Migration hotfix squash-merged; the latest `main` Vercel status is currently failure. Local tests and build pass (see §8), but the latest Vercel deployment needs log inspection |
 
 The repos have independent remotes and histories. Stockwell is `Aierpify/stockwell`; the selected target is `homiesofbh/stockhale`. A second checkout at `/Users/userr/Documents/Codes/Product Management System/stockhale` also exists, with a different remote (`Bridge-Homies/stockhale`); it was not modified. The selected target is the active `stockhale-vercel` workspace.
 
@@ -114,7 +115,7 @@ No Stockwell migration history, production records, connection settings, or cred
 
 ## 7. Protected-area review
 
-The migration commit did not change `.env*`, package/dependency manifests, `next.config.mjs`, Vercel project/config files, `app/layout.tsx`, `app/globals.css`, Better Auth configuration, database connection configuration, or API route configuration. The functional implementations in `app/api/workspace/route.ts` and `app/api/attachments/route.ts` were adapted for change validation and attachment recovery. The supplied Vercel logs for `ab4fb50` and `305e8c2` fail because `notifications-view.tsx` imports `lib/stockwell/notification-format.ts`, which the broad ignore rule omitted from those GitHub trees. A dedicated preview branch based on `305e8c2` now contains the `.gitignore` exception and formatter file; local checks pass. No `.vercel` directory was present in the selected checkout. A read-only Vercel project search by `stockhale` returned no matching projects, so no project identifier was available for deployment inspection. No production push, merge, or deployment was performed. Stockwell is clean at `40c5aa2` and remains untouched.
+In the migration diff, `.env*`, package/dependency manifests, `next.config.mjs`, Vercel project/config files, `app/layout.tsx`, `app/globals.css`, Better Auth configuration, database connection configuration, and API route configuration were not replaced or copied from Stockwell. The workspace and attachment API handler changes adapt validation and recovery within StockHale. The supplied Vercel logs for `ab4fb50` and `305e8c2` failed because `notification-format.ts` was ignored by Git; the `.gitignore` exception and formatter file were added on the preview branch and squash-merged to `main` as `4db7ee8`. The GitHub Vercel status for `4db7ee8` passed. Later StockHale commits independently changed auth-page handling and session behavior; these post-merge changes are not part of this migration. The latest `main` commit `52b4435` has a failing Vercel status; log inspection is pending Vercel sign-in. No `.vercel` directory exists in the checkout. Stockwell remains untouched at the locally available `40c5aa2`.
 
 StockHale’s existing distinct features, including normalized record storage, admin/report/query APIs, recovery backup behavior, and target-specific workflows, were preserved.
 
@@ -128,28 +129,36 @@ StockHale’s existing distinct features, including normalized record storage, a
 | StockHale `pnpm exec next build --webpack` | Pass after the payment-history snapshot mapping and server-sort changes; all production routes compiled and prerendered. |
 | Default Turbopack `pnpm build` | Could not complete in this sandbox: Turbopack worker failed to bind a local port while processing CSS. Webpack production build passed instead. |
 | Vercel build logs supplied for `ab4fb50` and `305e8c2` | Both failed in clean GitHub clones because `@/lib/stockwell/notification-format` was absent. GitHub confirms `305e8c2` changed only README and still has neither the formatter nor the ignore exception. |
-| Follow-up preview branch build (2026-12-01) | The formatter is tracked and the ignore exception is committed on `codex/notification-format-build-fix`; `pnpm test` passes (170/170), standalone `pnpm typecheck` passes, and `pnpm exec next build --webpack` passes. Local Turbopack still fails before module resolution because its worker cannot bind a port (`Operation not permitted`). A Vercel preview build for this branch is pending. |
+| Formatter hotfix / squash merge | `.gitignore` exception and formatter are present in `main` via squash merge `4db7ee8`; Vercel status for that commit passed. Current `main` has advanced to `52b4435`, whose Vercel status is failure (see current result below). |
 | StockHale `pnpm test:integration` | Pass, 32 integration tests against a disposable PostgreSQL 18 cluster in `/private/tmp`, including payment-history snapshots, computed sorts across pages, attachment authorization before storage access, and attachment restore, signed upload, backup download, and quota handling against an isolated local S3-compatible HTTP stub. The test exposed and fixed a PostgreSQL `json`/`jsonb` containment mismatch in attachment lookup. The cluster was stopped and removed after the run; suites created and dropped their own uniquely named databases. No configured or production database was used. |
 | Final rerun (2026-12-01) | `pnpm test` passed (170/170); `pnpm typecheck` passed; `pnpm lint` exited 0 with warnings; `pnpm test:integration` passed (32/32) against a newly initialized disposable PostgreSQL 18 cluster, which was stopped and removed; and `pnpm exec next build --webpack` passed after the computed bank snapshot, journal, partner-ledger, and return-number sort changes. |
 | Stockwell current `pnpm test` | Pass, 412 tests against clean source HEAD `40c5aa2`; source checkout remains clean and untouched. |
 | Stockwell current TypeScript check | Pass on clean HEAD `40c5aa2` using `pnpm exec tsc --noEmit --incremental false`; source checkout remains clean. |
 | Local runtime smoke check | Pass: production build served `/sign-in` and authenticated `/workspace` with HTTP 200 against a disposable local database; a local browser rendered sign-in and reached signup. Browser verification stopped before creating an account because signup requires acceptance of Terms and Conditions. Authenticated visual workflows remain outstanding; integration tests cover authentication and API workflows. |
+| Current StockHale `pnpm test` (2026-12-08) | Pass, 170/170 |
+| Current StockHale `pnpm typecheck` (2026-12-08) | Pass |
+| Current StockHale `pnpm lint` (2026-12-08) | Pass; Node emits a module-type performance warning |
+| Current StockHale `pnpm test:integration` (2026-12-08) | Pass, 32/32 against disposable PostgreSQL and isolated local S3-compatible stub. Initial sandbox attempt was blocked from localhost sockets; rerun with approved localhost access passed. No configured or production DB used. |
+| Current StockHale `pnpm exec next build --webpack` (2026-12-08) | Pass; all production routes compiled and prerendered. |
+| Latest Vercel status for `52b4435` | Failure. Vercel requires sign-in to inspect logs; the browser is handed to the user for authentication before continuing deployment diagnosis. |
 | `git diff --check` | Pass |
 
 ## 9. Skipped changes and limitations
 
-The migration is not complete against the acceptance criteria. Remaining work includes custom combobox/modal recovery verification and browser validation of the shared table sorting/pagination and server sort flows. Partner running balance and return number ordering are covered by integration tests, but both need browser verification. The report-print path already includes filter summaries and full-result totals; its browser print behavior still needs verification. The attachment API’s authorization, restore, signed upload, backup download, and quota paths passed against a local S3-compatible HTTP stub; a real non-production S3-compatible provider has not been exercised. The local HTTP smoke check and sign-in/signup pages rendered, but signup required Terms and Conditions acceptance; no account was created and authenticated browser workflows remain outstanding. Stockwell's model-only multi-location capability is not a complete source workflow, so no target manager, selector, or transfer flow was inferred. The source's number-reservation/deletion tables are not active app behavior and were not copied.
+Remaining verification: custom combobox/modal recovery, browser sorting/pagination and server sort flows, report printing, and authenticated workflows have not been browser-verified. Partner running balance and return-number ordering are covered by integration tests. Attachment authorization, restore, signed upload, backup download, and quota pass against a local S3-compatible HTTP stub; a real non-production provider has not been exercised. Prior local smoke testing stopped before account creation because signup requires acceptance of Terms; no account was created. Stockwell’s model-only multi-location support still has no manager, selector, or transfer UI, so it is not an end-to-end source workflow and was not inferred in StockHale. The source’s inactive number-reservation/deletion tables were not copied. The current remote Stockwell commit could not be fetched; a fresh source comparison remains outstanding.
 
 The SQL migration and sync integration assertion passed against disposable PostgreSQL 18 clusters. The configured remote database reports migration 013 and `events.location` present, but its staging/production identity and prior state remain unknown; see §6. Attachment API behavior passed against a local S3-compatible stub, while a live provider remains unverified. Vercel runtime/deployment was not exercised; the successful Webpack build is local evidence only. The extra `stockhale` checkout noted above should be confirmed as a separate/legacy target before any future migration work there.
 
 ## 10. Manual actions and deployment readiness
 
-1. Identify whether the configured remote database is staging or production and review migration 013’s existing application history with the database owner. It currently reports the migration and column present; do not rerun or roll back blindly.
-2. Verify attachment behavior against an approved non-production S3-compatible provider; route behavior has passed against the local protocol stub.
-3. Decide whether the product should complete Stockwell's incomplete multi-location capability; verify modal/combobox draft recovery, report printing, and server-paginated sorting in a browser before claiming full parity. Authenticated browser QA needs a test account whose creation and Terms acceptance are authorized.
-4. Push `codex/notification-format-build-fix`, open its PR, and verify the Vercel preview build. The branch is based on remote `main` at `305e8c2` and passes local tests/typecheck/Webpack build. It has not been merged or deployed to production.
+1. Compare against the newer Stockwell remote commit once repository access is available; current source evidence ends at local `40c5aa2`.
+2. Inspect the failed Vercel deployment for StockHale `main` at `52b4435` after the user signs in; the local production build passes.
+3. Verify attachment behavior against an approved non-production S3-compatible provider; integration coverage currently uses an isolated local protocol stub.
+4. Complete browser validation of modal/combobox recovery, report printing, and server-paginated sorting. Authenticated flows require a disposable test account; signup requires user acceptance of Terms.
+5. Confirm the remote DB environment and migration history with its owner before any future DB operation. Read-only metadata previously showed migration 013 and `events.location`; no migration was rerun.
+6. Multi-location remains out of scope as the source exposes only model/validation support, with no user workflow to port.
 
-**Readiness assessment:** Build-ready through Webpack; not ready to claim full Stockwell functional parity or production release readiness.
+**Readiness assessment:** Local typecheck, unit/integration tests, lint, and Webpack production build pass. Full parity is not certified against the current Stockwell remote, and latest Vercel deployment readiness is not established.
 
 ## 11. Rollback
 

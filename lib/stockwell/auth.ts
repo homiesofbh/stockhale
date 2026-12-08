@@ -112,7 +112,7 @@ function createAuth(database: BetterAuthOptions["database"], allowTeamSignup = f
     },
     advanced: {
       cookiePrefix: "stockwell",
-      defaultCookieAttributes: { httpOnly: true, sameSite: "strict" },
+      defaultCookieAttributes: { httpOnly: true, sameSite: "lax" },
     },
   });
 }
