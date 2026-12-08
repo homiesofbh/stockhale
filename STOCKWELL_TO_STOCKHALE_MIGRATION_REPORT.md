@@ -146,7 +146,7 @@ StockHale’s existing distinct features, including normalized record storage, a
 | Current StockHale `pnpm lint` | Pass; Node emits a module-type performance warning |
 | Current StockHale `pnpm test:integration` | Pass, 32/32 against disposable local PostgreSQL and isolated local S3-compatible stub; no configured or production database was used |
 | Current StockHale `pnpm exec next build --webpack` | Pass; all production routes compiled and prerendered after the parity changes |
-| Latest inspected Vercel status | `52b4435` was failure. Current `main` `324a298` and the proposed parity changes have not been checked by Vercel |
+| Latest Vercel status | Preview commit `0772d8f` failed. Its Vercel dashboard requires sign-in to inspect build logs. The previous `main` failure was `52b4435`; current `main` advanced to `2d5e0f1` during this work |
 | `git diff --check` | Pass |
 
 ## 9. Skipped changes and limitations
@@ -158,8 +158,9 @@ The SQL migration and sync integration assertion passed against disposable Postg
 ## 10. Manual actions and deployment readiness
 
 1. Decide whether to activate scheduled reconciliation in Vercel. The portable integrity checks and manual read-only workspace audit are ready; automatic scheduling needs a protected Vercel cron setting and runner adapted for StockHale's normalized records.
-2. Push the preview branch and verify its Vercel result.
-3. Inspect the failed Vercel deployment for StockHale `main` at `52b4435` if its failure is still relevant; the local production build passes.
+2. Inspect preview deployment `0772d8f` after Vercel sign-in and fix the reported failure.
+3. Create the PR from `codex/stockwell-parity`. The GitHub connector returned 403 when asked to create it; a local `gh` CLI is unavailable. The pushed branch is at `https://github.com/homiesofbh/stockhale/compare/main...codex/stockwell-parity`.
+4. Once the preview is green, squash-merge to `main` as requested.
 3. Verify attachment behavior against an approved non-production S3-compatible provider; integration coverage currently uses an isolated local protocol stub.
 4. Complete browser validation of modal/combobox recovery, report printing, and server-paginated sorting. Authenticated flows require a disposable test account; signup requires user acceptance of Terms.
 5. Confirm the remote DB environment and migration history with its owner before any future DB operation. Read-only metadata previously showed migration 013 and `events.location`; no migration was rerun.
