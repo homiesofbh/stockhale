@@ -82,6 +82,7 @@ export type WorkspaceCollectionOptions = {
   tradeId?: string;
   forwardableOnly?: boolean;
   week?: string;
+  head?: string;
   accountId?: string;
   bankOnly?: boolean;
   from?: string;
@@ -492,6 +493,7 @@ export async function workspaceCollection(
           (item) =>
             (!options.from || item.date >= options.from) &&
             (!options.to || item.date <= options.to) &&
+            (!options.head || item.head === options.head) &&
             (!options.secondaryFrom || item.date >= options.secondaryFrom) &&
             (!options.secondaryTo || item.date <= options.secondaryTo) &&
             (!options.accountId || item.financialAccountId === options.accountId) &&
@@ -543,7 +545,7 @@ export async function workspaceCollection(
         .reverse();
       const activeWeek =
         options.week && weeks.includes(options.week) ? options.week : weeks[0] || "";
-      const weekly = transactions.filter(
+      const weekly = options.week === "all" ? transactions : transactions.filter(
         (item) => weekStart(item.date) === activeWeek,
       );
       const accounts = chartAccounts(store);

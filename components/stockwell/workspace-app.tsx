@@ -62,6 +62,7 @@ import { useWorkspace } from "@/lib/stockwell/use-workspace";
 import { accessibleModule, canAccessModule, type Audit } from "@/lib/stockwell/workspace";
 import { descriptions, type Module } from "./navigation";
 import { ProductSearch } from "./product-search";
+import { TradeItemValues } from "./trade-item-values";
 import { Badge } from "./ui";
 import {
   clearActiveFormRecovery,
@@ -335,6 +336,14 @@ export function WorkspaceApp() {
     setDetailContact(contact);
   }
 
+  function inspectProduct(productId: string) {
+    const product = s.products.find((item) => item.id === productId);
+    if (!product || !canAccess("Inventory")) return;
+    setDetailProduct(product);
+    setModule("Inventory");
+    setModal("Product details");
+  }
+
   function openAuditRecord(event: Audit) {
     if (!account) return;
     const target = getFirstRecordTarget(event.records, event.module);
@@ -595,15 +604,11 @@ export function WorkspaceApp() {
         ? cName(t.contactId, supplier)
         : [t.walkInName, t.walkInCompany].filter(Boolean).join(" · ") ||
           "Walk-in customer",
-      t.lines.map((l) => l.qty).join(", "),
-      t.lines
-        .map(
-          (l) =>
-            l.unit ||
-            s.products.find((p) => p.id === l.productId)?.unit ||
-            "piece",
-        )
-        .join(", "),
+      ...(["Quantity", "UOM", "Rate", "Line total"] as const).map(label => <TradeItemValues label={label} values={t.lines.map(line => ({
+        productId: line.productId,
+        product: s.products.find(product => product.id === line.productId)?.name || "Unknown product",
+        value: label === "Quantity" ? line.qty : label === "UOM" ? line.unit || s.products.find(product => product.id === line.productId)?.unit || "piece" : label === "Rate" ? money(line.price) : money(line.qty * line.price - (line.discount || 0)),
+      }))} onProduct={canAccess("Inventory") ? inspectProduct : undefined} />),
       money(total(t)),
       <Badge
         key={`${t.id}-status`}
@@ -915,6 +920,7 @@ export function WorkspaceApp() {
                             basicHeaders={BASIC_TRADE_HEADERS}
                             products={s.products}
                             tradeRows={tradeRows}
+                            openProduct={canAccess("Inventory") ? inspectProduct : undefined}
                           />
                         )}
                         {currentModule === "Sales" && (

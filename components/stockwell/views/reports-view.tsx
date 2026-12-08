@@ -76,7 +76,7 @@ export function ReportsView({
   const [reportProductQuery, setReportProductQuery] = useRecoverableState("reports.product-query", "");
   const [expenseCategory, setExpenseCategory] = useRecoverableState("reports.expense-category", "All categories");
   const reportContacts = useServerCollection<Contact>({ collection: report === "Supplier ledger" ? "suppliers" : "customers", module: report === "Supplier ledger" ? "Suppliers" : "Customers", query: reportContactQuery, pageSize: 10, enabled: ["Customer business report", "Customer ledger", "Supplier ledger"].includes(report) });
-  const reportProducts = useServerCollection<Product>({ collection: "products", query: reportProductQuery, pageSize: 10, enabled: report === "Stock movement report" || report === "Production ledger" || report === "Damage report" });
+  const reportProducts = useServerCollection<Product>({ collection: "products", query: reportProductQuery, pageSize: 10, enabled: report === "Stock movement report" || report === "Production ledger" || report === "Damage report" || report === "Product & inventory report" });
   const makeParams = (all = false) => new URLSearchParams({ report: "1", q: query, from, to, status, paymentMethod, name: report, contact: reportContact, product: reportProduct, category: expenseCategory, manufacturer: manufacturer ? "1" : "0", page: String(page), pageSize: "25", ...(reportSort ? { sortBy: reportSort.column, sortDirection: reportSort.direction } : {}), ...(all ? { all: "1" } : {}) });
   useEffect(() => { setPage(1); }, [query, from, to, status, paymentMethod, report, reportContact, reportProduct, expenseCategory, reportSort?.column, reportSort?.direction]);
   useEffect(() => {
@@ -134,7 +134,7 @@ export function ReportsView({
               ))}
             </GlassSelect>
           </Field>
-          {(report === "Stock movement report" || report === "Production ledger" || report === "Damage report") && <Field label={report === "Production ledger" ? "Production product" : report === "Damage report" ? "Filter by product" : "Product stock history"}><div className="server-select-field"><GlassSelect aria-label={report === "Production ledger" ? "Production product" : report === "Damage report" ? "Filter damage report by product" : "Product stock history"} value={reportProduct} onValueChange={setReportProduct}><option value="">All products</option>{reportProducts.records.map(product => <option key={product.id} value={product.id}>{product.name} · {product.sku}</option>)}</GlassSelect><input type="search" aria-label="Search report products" placeholder="Search products…" value={reportProductQuery} onChange={event => setReportProductQuery(event.target.value)} /><ServerPagination page={reportProducts.page} pageCount={reportProducts.pageCount} count={reportProducts.count} pageSize={reportProducts.pageSize} setPage={reportProducts.setPage} /></div></Field>}
+          {(report === "Stock movement report" || report === "Production ledger" || report === "Damage report" || report === "Product & inventory report") && <Field label={report === "Production ledger" ? "Production product" : report === "Damage report" ? "Filter by product" : report === "Product & inventory report" ? "Filter by product" : "Product stock history"}><div className="server-select-field"><GlassSelect aria-label={report === "Production ledger" ? "Production product" : report === "Damage report" || report === "Product & inventory report" ? "Filter report by product" : "Product stock history"} value={reportProduct} onValueChange={setReportProduct}><option value="">All products</option>{reportProducts.records.map(product => <option key={product.id} value={product.id}>{product.name} · {product.sku}</option>)}</GlassSelect><input type="search" aria-label="Search report products" placeholder="Search products…" value={reportProductQuery} onChange={event => setReportProductQuery(event.target.value)} /><ServerPagination page={reportProducts.page} pageCount={reportProducts.pageCount} count={reportProducts.count} pageSize={reportProducts.pageSize} setPage={reportProducts.setPage} /></div></Field>}
           {report === "Expense report" && <Field label="Expense category"><GlassSelect aria-label="Expense category" value={expenseCategory} onValueChange={setExpenseCategory}><option>All categories</option>{s.expenseCategories.map(category => <option key={category}>{category}</option>)}</GlassSelect></Field>}
           {["Customer business report", "Customer ledger", "Supplier ledger"].includes(report) && (
             <Field
@@ -194,6 +194,8 @@ export function ReportsView({
             <p>
               {report === "Inventory report"
                 ? "Current stock snapshot. Date filters do not change this report."
+                : report === "Product & inventory report"
+                  ? "Product sales, purchased quantities, historical cost trend, gross profit, and current inventory value for the selected dates."
                 : report === "Damage report"
                   ? "Damaged stock recorded in Returns & Damage during the selected date range. Value uses the recorded unit cost."
                 : report === "Trial balance"
