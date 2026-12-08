@@ -441,6 +441,7 @@ h3 {
   gap: 10px;
 }
 .primary,
+.secondary,
 .secondary-button {
   display: inline-flex;
   align-items: center;
@@ -460,11 +461,13 @@ h3 {
 .primary:hover {
   background: var(--brand-accent-hover);
 }
+.secondary,
 .secondary-button {
   color: #635a72;
   background: rgba(255, 255, 255, 0.44);
   border: 1px solid #fff7;
 }
+.secondary:hover,
 .secondary-button:hover {
   background: #ffffff99;
 }
@@ -950,7 +953,9 @@ td {
 }
 .full-link {
   display: flex;
+  align-items: center;
   justify-content: space-between;
+  gap: 12px;
   width: 100%;
   font-size: 10px;
   color: #706279;
@@ -965,7 +970,10 @@ td {
   margin: 38px 0 18px;
   font-weight: 550;
   display: flex;
+  align-items: center;
   justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 .section-label span {
   font-size: 10px;
@@ -1229,7 +1237,8 @@ td {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  margin-bottom: 28px;
+  gap: 16px;
+  margin-bottom: 24px;
 }
 .modal-head h2 {
   font-family: var(--display);
@@ -1341,6 +1350,7 @@ td {
 .bill-summary > span {
   display: flex;
   justify-content: space-between;
+  gap: 16px;
   color: #8b7599;
 }
 .bill-summary b {
@@ -1415,6 +1425,8 @@ td {
 .invoice-title {
   display: flex;
   justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
   margin: 45px 0 28px;
   align-items: center;
 }
@@ -4022,7 +4034,7 @@ small,
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
-  padding: 0 28px 22px;
+  padding: 16px 28px 22px;
 }
 .account-week-pagination > span {
   color: #756184;
@@ -5283,6 +5295,8 @@ form > .form-copy {
   margin: auto;
   display: flex;
   justify-content: space-between;
+  gap: 32px;
+  flex-wrap: wrap;
   padding-bottom: 38px;
 }
 .footer-brand-col > p {
@@ -5332,6 +5346,8 @@ form > .form-copy {
   border-top: 1px solid #ffffff8a;
   display: flex;
   justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
   color: #777181;
   font-size: 8px;
   letter-spacing: 0.2px;
@@ -7279,6 +7295,7 @@ body::-webkit-scrollbar,
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
   color: #867b91;
   font-size: 10px;
 }
@@ -9737,3 +9754,200 @@ body::-webkit-scrollbar,
 .stockhale-trade-values-popover td { padding: 7px 9px; border-bottom: 1px solid var(--border, #d8dce2); text-align: left; }
 .stockhale-trade-values-popover th:last-child,
 .stockhale-trade-values-popover td:last-child { text-align: right; }
+
+/* Consistent spacing and layout utilities across modals, forms, tables, and views */
+.row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.modal-body {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+.modal-body > form {
+  display: grid;
+  gap: 20px;
+  padding-top: 0;
+  min-width: 0;
+}
+.modal-body > h3 {
+  margin-top: 4px;
+}
+.modal-body > button {
+  justify-self: start;
+}
+.server-select-field {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.field > div:not([class]) {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.field-help {
+  margin-top: 4px;
+  line-height: 1.55;
+}
+.field-label {
+  color: #594d68;
+  font-size: 12px;
+  font-weight: 650;
+}
+.inline-field-action {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-self: end;
+  min-height: 48px;
+}
+.inline-category-editor {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.inline-category-editor > input {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.selected-contact {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.payment-advance-toggle {
+  grid-column: 1 / -1;
+}
+.payment-bill-picker {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.62);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.24);
+}
+.table-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.attachment-links {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.attachment-link-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.table-sort-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.icon-button.danger {
+  color: #b43c52;
+}
+.report-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.toolbar {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.panel {
+  padding: 28px;
+  margin-bottom: 24px;
+  border-radius: 28px;
+  background: #ffffff40;
+  border: 1px solid #ffffff70;
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+.stock-count-history,
+.stock-count-editor {
+  padding: 24px 28px;
+  margin-bottom: 24px;
+  display: grid;
+  gap: 16px;
+}
+.stock-count-editor > button {
+  justify-self: start;
+}
+.recovery-points-head {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+.recovery-point-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.45);
+}
+.closing-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.production-close-summary {
+  display: grid;
+  gap: 10px;
+}
+.global-search-subheading {
+  margin-top: 24px;
+}
+.billing-record-policy {
+  margin: 0 0 18px;
+}
+.card + .card {
+  margin-top: 24px;
+}
+.card > .form-error,
+.card > .error-banner {
+  margin: 16px 28px;
+}
+.server-select-field .account-week-pagination,
+.modal-body .account-week-pagination,
+.billing-hero-form .account-week-pagination {
+  padding: 8px 0 0;
+}
+@media (max-width: 600px) {
+  .panel {
+    padding: 20px 18px;
+    gap: 16px;
+  }
+  .modal-body {
+    gap: 18px;
+  }
+  .account-week-pagination {
+    padding: 14px 18px 18px;
+  }
+}

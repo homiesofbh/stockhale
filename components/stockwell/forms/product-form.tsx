@@ -103,14 +103,14 @@ export function ProductForm({
         </Field>
         </div>
         <Field label="Category">
-          <div>
+          <div className="server-select-field">
           <GlassSelect aria-label="Category" name="category" value={category} onValueChange={setCategory}>
             {categories.map((c) => (
               <option key={c}>{c}</option>
             ))}
           </GlassSelect>
           {!addingCategory && <button type="button" className="link" onClick={() => { setAddingCategory(true); setCategoryError(""); }}>+ Add category</button>}
-          {addingCategory && <div>
+          {addingCategory && <div className="inline-category-editor">
             <input aria-label="New category name" value={categoryName} onChange={event => setCategoryName(event.target.value)} placeholder="Category name" maxLength={100} onKeyDown={event => {
               if (event.key === "Enter") { event.preventDefault(); event.currentTarget.parentElement?.querySelector<HTMLButtonElement>("button")?.click(); }
             }} />

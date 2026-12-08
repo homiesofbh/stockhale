@@ -43,7 +43,7 @@ export function EmployeeSetup({ s, commit }: Props) {
         <Field label="Attendance machine ID"><input maxLength={120} value={employee.machineId} onChange={e => setEmployee({ ...employee, machineId: e.target.value })} /></Field>
         <div className="form-wide"><Field label="Notes"><textarea maxLength={2000} value={employee.notes} onChange={e => setEmployee({ ...employee, notes: e.target.value })} /></Field></div>
         {employee.id && <label className="checkbox-row"><input type="checkbox" checked={employee.active} onChange={e => setEmployee({ ...employee, active: e.target.checked })} /> Active employee</label>}
-        <div className="form-foot"><button className="primary">{employee.id ? "Save employee" : "Add employee"}</button>{employee.id && <button type="button" className="secondary-button" onClick={() => setEmployee(blankEmployee())}>Cancel edit</button>}</div>
+        <div className="form-foot form-wide"><button className="primary">{employee.id ? "Save employee" : "Add employee"}</button>{employee.id && <button type="button" className="secondary-button" onClick={() => setEmployee(blankEmployee())}>Cancel edit</button>}</div>
       </form>
     </section>
     <section className="panel"><h2>Employee directory</h2><Table headers={["Name", "Role", "Mobile", "Start date", "Salary / month", "Machine ID", "Status", ""]} empty="No employees yet." rows={(s.employees || []).slice().reverse().map(item => [item.name, item.jobTitle || "—", item.mobile || item.phone || "—", item.hireDate || "—", item.monthlySalary.toLocaleString("en-PK", { minimumFractionDigits: 2 }), item.machineId || "—", item.active ? "Active" : "Inactive", <button className="link" key={item.id} onClick={() => { setEmployee({ ...item }); setError(""); }}>Edit</button>])} /></section>
@@ -52,9 +52,9 @@ export function EmployeeSetup({ s, commit }: Props) {
         <Field label="Date"><input type="date" required value={holiday.date} onChange={e => setHoliday({ ...holiday, date: e.target.value })} /></Field>
         <Field label="Holiday name"><input required maxLength={160} value={holiday.name} onChange={e => setHoliday({ ...holiday, name: e.target.value })} /></Field>
         <Field label="Notes"><input maxLength={500} value={holiday.notes} onChange={e => setHoliday({ ...holiday, notes: e.target.value })} /></Field>
-        <div className="form-foot"><button className="primary">{holiday.id ? "Save holiday" : "Add holiday"}</button>{holiday.id && <button type="button" className="secondary-button" onClick={() => setHoliday(blankHoliday())}>Cancel edit</button>}</div>
+        <div className="form-foot form-wide"><button className="primary">{holiday.id ? "Save holiday" : "Add holiday"}</button>{holiday.id && <button type="button" className="secondary-button" onClick={() => setHoliday(blankHoliday())}>Cancel edit</button>}</div>
       </form>
-      <Table headers={["Date", "Holiday", "Notes", ""]} empty="No holidays saved." rows={(s.holidays || []).slice().sort((a, b) => b.date.localeCompare(a.date)).map(item => [item.date, item.name, item.notes || "—", <span key={item.id}><button className="link" onClick={() => { setHoliday({ ...item }); setError(""); }}>Edit</button> <button className="link" onClick={() => void removeHoliday(item.id)}>Remove</button></span>])} />
+      <Table headers={["Date", "Holiday", "Notes", ""]} empty="No holidays saved." rows={(s.holidays || []).slice().sort((a, b) => b.date.localeCompare(a.date)).map(item => [item.date, item.name, item.notes || "—", <div className="table-row-actions" key={item.id}><button className="link" onClick={() => { setHoliday({ ...item }); setError(""); }}>Edit</button><button className="link" onClick={() => void removeHoliday(item.id)}>Remove</button></div>])} />
     </section>
   </div>;
 }
