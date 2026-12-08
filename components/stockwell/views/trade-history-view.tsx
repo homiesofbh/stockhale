@@ -1,6 +1,6 @@
 "use client";
 import { ServerPagination, Table } from "@/components/stockwell/ui";
-import { money, type Product, type Trade } from "@/lib/stockwell/model";
+import { money, type Attachment, type Product, type Trade } from "@/lib/stockwell/model";
 import type { JSX } from "react";
 import { attachmentDownloadUrl } from "@/lib/stockwell/attachment-client";
 import { useState } from "react";
@@ -43,7 +43,7 @@ export function TradeHistoryView({
     row.splice(5, 0, list("GSM", items.map(item => String(item.gsm))), items.length === 1 ? items[0].total : list("Line totals", items.map(item => item.total)));
     return [...row, links(p.attachments)];
   });
-  const links = (attachments: any[] = []) => <>{attachments.map(a => <button key={a.id} className="link" onClick={async () => { try { window.open(await attachmentDownloadUrl(a.key), "_blank", "noopener,noreferrer"); } catch (e) { setError(e instanceof Error ? e.message : "Could not open attachment."); } }}>{a.name}</button>)}</>;
+  const links = (attachments: Attachment[] = []) => <>{attachments.map(a => <button key={a.id} className="link" onClick={async () => { try { window.open(await attachmentDownloadUrl(a.key), "_blank", "noopener,noreferrer"); } catch (e) { setError(e instanceof Error ? e.message : "Could not open attachment."); } }}>{a.name}</button>)}</>;
   return (
     <>
       <div className="sub-actions mt-4 mx-2">

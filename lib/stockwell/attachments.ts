@@ -32,8 +32,8 @@ export function canDeleteAttachment(member: { role: string; modules: string[] },
   if (parts.length !== 4 || !parts.every(Boolean) || parts[0] !== workspaceId) return false;
   const type = parts[1];
   const records = type === "expense" ? store.expenses : type === "purchase" ? store.purchases : null;
-  const module = type === "expense" ? "Expenses" : type === "purchase" ? "Purchases" : null;
-  if (!records || !module || (member.role !== "owner" && !member.modules.includes(module))) return false;
+  const requiredModule = type === "expense" ? "Expenses" : type === "purchase" ? "Purchases" : null;
+  if (!records || !requiredModule || (member.role !== "owner" && !member.modules.includes(requiredModule))) return false;
   const attached = records.some(record => record.attachments?.some(item => item.key === key));
   return !attached || member.role === "owner";
 }

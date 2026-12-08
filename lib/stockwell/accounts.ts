@@ -33,7 +33,7 @@ export function chartAccounts(s: Store): Account[] {
   })).filter(a => !records.some(record => record.name === a.name))];
 }
 
-const fail = (ok: boolean, message: string) => { if (!ok) throw new Error(message); };
+function fail(ok: unknown, message: string): asserts ok { if (!ok) throw new Error(message); }
 export function validateAccounts(s: Store, before?: Store) {
   const accounts = chartAccounts(s);
   const ids = new Set<string>(), codes = new Set<string>(), names = new Set<string>();
@@ -48,9 +48,9 @@ export function validateAccounts(s: Store, before?: Store) {
     fail(typeof a.description === "string" && a.description.length <= 2000 && typeof a.parentId === "string", "Invalid account details.");
     if (a.parentId) {
       const parent = accounts.find(p => p.id === a.parentId);
-      fail(!!parent && parent.id !== a.id, "Select a valid parent account.");
-      fail(parent!.type === a.type, "A child account must have the same type as its parent.");
-      fail(a.code.startsWith(`${parent!.code}.`) || a.code.startsWith(`${parent!.code}-`), "Child code must start with its parent code followed by a dot or hyphen.");
+      fail(parent && parent.id !== a.id, "Select a valid parent account.");
+      fail(parent.type === a.type, "A child account must have the same type as its parent.");
+      fail(a.code.startsWith(`${parent.code}.`) || a.code.startsWith(`${parent.code}-`), "Child code must start with its parent code followed by a dot or hyphen.");
     }
     const seen = new Set([a.id]);
     let parentId = a.parentId;
@@ -91,8 +91,9 @@ export function accountPath(accounts: Account[], account: Account): string {
   const names = [account.name], seen = new Set([account.id]);
   let parent = accounts.find(a => a.id === account.parentId);
   while (parent && !seen.has(parent.id)) {
-    seen.add(parent.id); names.unshift(parent.name);
-    parent = accounts.find(a => a.id === parent!.parentId);
+    const current = parent;
+    seen.add(current.id); names.unshift(current.name);
+    parent = accounts.find(a => a.id === current.parentId);
   }
   return names.join(" / ");
 }

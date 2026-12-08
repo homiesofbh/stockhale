@@ -1,13 +1,12 @@
 "use client";
 import { Badge, ServerPagination, Table } from "@/components/stockwell/ui";
-import { type Movement, type Store } from "@/lib/stockwell/model";
+import { type Movement } from "@/lib/stockwell/model";
 import { useServerCollection } from "@/lib/stockwell/use-server-collection";
 type Props = {
-  s: Store;
   query: string;
   pName: (id: string) => string;
 };
-export function MovementsForm({ s, query, pName }: Props) {
+export function MovementsForm({ query, pName }: Props) {
   const result = useServerCollection<Movement>({ collection: "movements", query, pageSize: 25 });
   const movements = result.records;
   return (

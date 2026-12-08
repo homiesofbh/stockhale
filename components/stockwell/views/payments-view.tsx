@@ -59,11 +59,26 @@ export function PaymentsView({
   const [bankHistoryTo, setBankHistoryTo] = useRecoverableState("payments.bank-history-to", "");
   const [paymentSort, setPaymentSort] = useRecoverableState<TableSort>("payments.history-sort", null);
   const [movementSort, setMovementSort] = useRecoverableState<TableSort>("payments.movement-sort", null);
-  const paymentHistory = useServerCollection<any>({ collection: "paymentHistory", query, from, to, sortBy: paymentSort?.column, sortDirection: paymentSort?.direction, pageSize: 15 });
-  const receivableStats = useServerCollection<any>({ collection: "dashboardSummary", module: "Billing", pageSize: 1 });
-  const payableStats = useServerCollection<any>({ collection: "dashboardSummary", module: "Purchases", pageSize: 1 });
+  type PaymentHistoryRow = {
+    id: string;
+    date: string;
+    contact: string;
+    contactId?: string;
+    reference: string;
+    kind: string;
+    amount: number;
+    method: string;
+    cheque: string;
+    chequeStatus?: string;
+    head: string;
+    balanceAfter?: { cash: number; bank: number; bankAccounts?: Array<{ id: string; balance: number }> } | null;
+  };
+  type PartnerLedgerEntry = PartnerEntry & { runningBalance: number; contribution: number; withdrawal: number };
+  const paymentHistory = useServerCollection<PaymentHistoryRow>({ collection: "paymentHistory", query, from, to, sortBy: paymentSort?.column, sortDirection: paymentSort?.direction, pageSize: 15 });
+  const receivableStats = useServerCollection<Record<string, unknown>>({ collection: "dashboardSummary", module: "Billing", pageSize: 1 });
+  const payableStats = useServerCollection<Record<string, unknown>>({ collection: "dashboardSummary", module: "Purchases", pageSize: 1 });
   const [partnerSort, setPartnerSort] = useRecoverableState<TableSort>("payments.partner-ledger-sort", null);
-  const partnerLedger = useServerCollection<any>({ collection: "partnerLedger", category: ledgerPartner, sortBy: partnerSort?.column, sortDirection: partnerSort?.direction, pageSize: 20 });
+  const partnerLedger = useServerCollection<PartnerLedgerEntry>({ collection: "partnerLedger", category: ledgerPartner, sortBy: partnerSort?.column, sortDirection: partnerSort?.direction, pageSize: 20 });
   const partnerMovements = useServerCollection<PartnerEntry>({ collection: "partners", query, from, to, pageSize: 20 });
   const bankHistoryPage = useServerCollection<FinancialRow>({ collection: "financialTransactions", query, from, to, secondaryFrom: bankHistoryFrom, secondaryTo: bankHistoryTo, bankOnly: true, sortBy: movementSort?.column, sortDirection: movementSort?.direction, pageSize: 25 });
   const accountHistoryPage = useServerCollection<FinancialRow>({ collection: "financialTransactions", accountId: historyAccountId, bankOnly: true, from: accountHistoryFrom, to: accountHistoryTo, sortBy: movementSort?.column, sortDirection: movementSort?.direction, pageSize: 25, enabled: !!historyAccountId });
@@ -181,12 +196,12 @@ export function PaymentsView({
           if (!Number.isFinite(amount) || amount <= 0) { setPartnerError("Enter an amount greater than zero."); return; }
           const account = partnerAccounts.find(candidate => candidate.name === partnerMethod);
           const canonicalName = partnerNames.find(existing => existing.localeCompare(name, undefined, { sensitivity: "base" }) === 0) || name;
+          const entry: PartnerEntry = { id: uid(), createdAt: Date.now(), date, partner: canonicalName, kind: partnerKind, amount: round(amount), method: partnerMethod, financialAccountId: account?.id, notes };
           const recorded = {
             ...s,
             partnerNames: partnerNames.some(existing => existing.localeCompare(name, undefined, { sensitivity: "base" }) === 0) ? s.partnerNames || [] : [...(s.partnerNames || []), name],
-            partners: [...(s.partners || []), { id: uid(), createdAt: Date.now(), date, partner: canonicalName, kind: partnerKind, amount: round(amount), method: partnerMethod, financialAccountId: account?.id, notes }],
+            partners: [...(s.partners || []), entry],
           };
-          const entry = recorded.partners.at(-1)!;
           const snapshot = financialBalanceSnapshot(recorded);
           const next = { ...recorded, partners: recorded.partners.map(item => item.id === entry.id ? { ...item, balanceAfter: snapshot } : item) };
           commit(next, `Partner ${partnerKind.toLowerCase()} recorded.`);

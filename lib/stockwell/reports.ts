@@ -86,7 +86,7 @@ export function reportPrintSummary(report: string, data: ReportData): ReportPrin
   if (report === "Balance sheet") return ["Asset", "Liability", "Equity"].map(type => ({ label: `Total ${type.toLowerCase()}`, value: money(data.rows.filter(row => row[2] === type).reduce((total, row) => total + Number(row[3] || 0), 0)) }));
   return [{ label: "Entries", value: String(data.rows.length) }];
 }
-const escapePrintHtml = (value: unknown) => String(value ?? "").replace(/[&<>\"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[char]!);
+const escapePrintHtml = (value: unknown) => String(value ?? "").replace(/[&<>\"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[char] ?? char);
 export function buildReportPrintHtml(input: { report: string; from: string; to: string; filters: string[]; columns: string[]; rows: unknown[][]; summary: ReportPrintSummaryItem[] }) {
   const { report, from, to, filters, columns, rows, summary } = input;
   const date = report === "Inventory report" ? "Current stock snapshot" : report === "Stock aging report" ? `As of: ${to || today()}` : `From: ${from || "Any date"} · To: ${to || "Any date"}`;

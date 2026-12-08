@@ -5,7 +5,7 @@ import { GlassSelect } from "@/components/stockwell/glass-select";
 import { money, postStockCount, startStockCount, stock, type Product, type Store } from "@/lib/stockwell/model";
 import { filterInventory } from "@/lib/stockwell/record-selectors";
 import { useServerCollection } from "@/lib/stockwell/use-server-collection";
-import { ArrowDownLeft, ArrowUpRight, Barcode, Box, Package, Pencil, Warehouse } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Barcode, Box, Pencil, Warehouse } from "lucide-react";
 import { useEffect } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { useState } from "react";
@@ -47,10 +47,22 @@ export function InventoryView({
     }
   }, [countId, s.stockCounts, setCountId, setCounted]);
   const result = useServerCollection<Product>({ collection: "products", query, category, status, sortBy: sort?.column, sortDirection: sort?.direction, pageSize: 24, enabled: !samplePreview });
+  const productSortValue = (product: Product, column: string): string | number => {
+    switch (column) {
+      case "currentStock": return stock(s, product.id);
+      case "name": return product.name;
+      case "sku": return product.sku;
+      case "category": return product.category;
+      case "price": return product.price;
+      case "cost": return product.cost;
+      case "low": return product.low;
+      default: return "";
+    }
+  };
   const products = samplePreview ? filterInventory(s, query, category, status).slice().sort((a, b) => {
     if (!sort) return 0;
-    const left = sort.column === "currentStock" ? stock(s, a.id) : (a as unknown as Record<string, unknown>)[sort.column];
-    const right = sort.column === "currentStock" ? stock(s, b.id) : (b as unknown as Record<string, unknown>)[sort.column];
+    const left = productSortValue(a, sort.column);
+    const right = productSortValue(b, sort.column);
     const compared = typeof left === "number" && typeof right === "number" ? left - right : String(left ?? "").localeCompare(String(right ?? ""), undefined, { numeric: true, sensitivity: "base" });
     return sort.direction === "asc" ? compared : -compared;
   }) : result.records;

@@ -171,12 +171,12 @@ export function useWorkspace() {
           return { c, w: initial as Workspace };
         }
         const raw = await workspaceRequest(first
-          ? { action: "sync", compactSync: true, revision: c!.revision, changes: [c!.baseStore
-            ? { actorId: first.actorId, id: first.id, module: first.module, action: first.action, occurredAt: first.occurredAt, location: first.location, delta: createStoreDelta(c!.baseStore, first.store) }
+          ? { action: "sync", compactSync: true, revision: c.revision, changes: [c.baseStore
+            ? { actorId: first.actorId, id: first.id, module: first.module, action: first.action, occurredAt: first.occurredAt, location: first.location, delta: createStoreDelta(c.baseStore, first.store) }
             : first] }
           : undefined, signal);
         const w: Workspace & { accepted?: string[] } = raw.compactSync
-          ? { ...c!.workspace, revision: raw.revision, store: applyStoreDelta(c!.queue[0].store, raw.canonicalDelta as StoreDelta), accepted: raw.accepted }
+          ? { ...c.workspace, revision: raw.revision, store: applyStoreDelta(c.queue[0].store, raw.canonicalDelta as StoreDelta), accepted: raw.accepted }
           : raw;
         if (raw.compactSync && raw.workspaceId !== c?.workspace.id) throw Object.assign(new Error("Sign in to the workspace that created these pending changes."), { status: 403 });
         return { c, w };
@@ -248,17 +248,17 @@ export function useWorkspace() {
       let nextRevision = remaining.length && c?.queue.length ? c.revision + 1 : w.revision;
       let rebasedRemaining = false;
       let blockedChangeIds = (latest?.blockedChangeIds || c?.blockedChangeIds || []).filter(id => remaining.some(change => change.id === id));
-      if (c?.queue.length && remaining.length && hasCanonicalBillNumberChanges(c.queue[0].store, w.store)) {
+      if (c?.queue.length && remaining.length && latest && hasCanonicalBillNumberChanges(c.queue[0].store, w.store)) {
         const submitted = c.queue[0].store;
         const acceptedBase = reconcileCanonicalBillNumbers(submitted, submitted, w.store);
-        const pendingStore = reconcileCanonicalBillNumbers(latest!.workspace.store, submitted, w.store);
+        const pendingStore = reconcileCanonicalBillNumbers(latest.workspace.store, submitted, w.store);
         const pendingQueue = remaining.map(change => ({
           ...change,
           store: reconcileCanonicalBillNumbers(change.store, submitted, w.store),
         }));
         const rebased = recoverIndependentPendingQueue({
-          ...latest!,
-          workspace: { ...latest!.workspace, store: pendingStore },
+          ...latest,
+          workspace: { ...latest.workspace, store: pendingStore },
           queue: pendingQueue,
           revision: w.revision,
           baseStore: acceptedBase,

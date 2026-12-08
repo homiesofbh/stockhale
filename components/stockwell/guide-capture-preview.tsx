@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { emptyStore, saveProduct, recordTrade, recordPayment, recordReturn, today, stock, type Product, type Store } from "@/lib/stockwell/model";
+import { emptyStore, saveProduct, recordTrade, recordPayment, recordReturn, today, type Product, type Store } from "@/lib/stockwell/model";
 import { InventoryView } from "./views/inventory-view";
 import { ProductDetailView } from "./views/product-detail-view";
 import { DailyClosingView } from "./views/daily-closing-view";

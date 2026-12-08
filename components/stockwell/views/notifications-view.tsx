@@ -71,9 +71,14 @@ export function NotificationsView({
         headers={["Who", "Module", "Action", "When", "Email"]}
         rows={entries.map((a) => {
           const openableTargets = getRecordTargets(a.records, a.module);
+          const firstTarget = getFirstRecordTarget(a.records, a.module);
           const changedRecords = getChangedRecordIdentities(a.records).flatMap(identity => {
-            const collection = (account.store as unknown as Record<string, Record<string, unknown>[]>)[identity.collection];
-            const record = collection?.find(candidate => candidate.id === identity.id);
+            const rawCollection = Reflect.get(account.store, identity.collection);
+            const collection = Array.isArray(rawCollection) ? rawCollection : [];
+            const record = collection.find(
+              (candidate): candidate is Record<string, unknown> =>
+                Boolean(candidate) && typeof candidate === "object" && Reflect.get(candidate, "id") === identity.id,
+            );
             const target = openableTargets.find(item => item.collection === identity.collection && item.id === identity.id);
             return record ? [{ ...identity, target, record }] : [];
           });
@@ -90,7 +95,7 @@ export function NotificationsView({
                   </button>
                 : <small key={`${target.collection}:${target.id}`}>{target.label}: {displayId}{summary && <> · {summary}</>}</small>;
             })}
-            {!changedRecords.length && getFirstRecordTarget(a.records, a.module) && <button className="link" onClick={() => openRecord(a)}>Open {getFirstRecordTarget(a.records, a.module)!.label}</button>}
+            {!changedRecords.length && firstTarget && <button className="link" onClick={() => openRecord(a)}>Open {firstTarget.label}</button>}
             <details><summary>View record changes</summary><pre className="audit-details">{a.records.length > 12000 ? `${a.records.slice(0, 12000)}… (details truncated)` : a.records}</pre></details>
           </div>,
           <div key={a.id}>

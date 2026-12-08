@@ -1,6 +1,6 @@
 "use client";
 import { Badge, ServerPagination, SortableHeader, Table, type TableSort } from "@/components/stockwell/ui";
-import { assignReturnNumbers, money, type Store, type Trade } from "@/lib/stockwell/model";
+import { assignReturnNumbers, money, type ReturnRecord, type Store, type Trade } from "@/lib/stockwell/model";
 import { useServerCollection } from "@/lib/stockwell/use-server-collection";
 import { useRecoverableState } from "../ui-state-recovery";
 import type { Dispatch, SetStateAction } from "react";
@@ -16,7 +16,7 @@ type Props = {
 export function ReturnsView({ s, query, from, to, pName, setInvoice, samplePreview = false }: Props) {
   const [q, setQ] = useRecoverableState("returns.search", "");
   const [sort, setSort] = useRecoverableState<TableSort>("returns.sort", null);
-  const result = useServerCollection<any>({ collection: "returns", query, secondaryQuery: q, from, to, sortBy: sort?.column, sortDirection: sort?.direction, pageSize: 25, enabled: !samplePreview });
+  const result = useServerCollection<ReturnRecord>({ collection: "returns", query, secondaryQuery: q, from, to, sortBy: sort?.column, sortDirection: sort?.direction, pageSize: 25, enabled: !samplePreview });
   const trades = [...s.invoices, ...s.purchases];
   const returnNumbers = new Map(assignReturnNumbers(s.returns).map(record => [record.id, record.number || ""]));
   const records = samplePreview ? s.returns.filter(record => {
@@ -32,7 +32,14 @@ export function ReturnsView({ s, query, from, to, pName, setInvoice, samplePrevi
       if (sort.column === "productId") return s.products.find(product => product.id === record.productId)?.name || "";
       if (sort.column === "unit") return s.products.find(product => product.id === record.productId)?.unit || "piece";
       if (sort.column === "unitPrice") return trades.find(trade => trade.id === record.tradeId)?.lines.find(line => line.productId === record.productId)?.price || 0;
-      return (record as unknown as Record<string, unknown>)[sort.column] as string | number || "";
+      switch (sort.column) {
+        case "date": return record.date;
+        case "kind": return record.kind;
+        case "qty": return record.qty;
+        case "amount": return record.amount;
+        case "reason": return record.reason;
+        default: return "";
+      }
     };
     const left = value(a), right = value(b);
     const compared = typeof left === "number" && typeof right === "number" ? left - right : String(left ?? "").localeCompare(String(right ?? ""), undefined, { numeric: true, sensitivity: "base" });

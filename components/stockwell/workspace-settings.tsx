@@ -1,4 +1,5 @@
 "use client";
+import Image from "next/image";
 import { Check, Copy, Link2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { modules, type Workspace } from "@/lib/stockwell/workspace";
@@ -7,7 +8,14 @@ import { orderedUnits, type Store } from "@/lib/stockwell/model";
 import { WorkspaceBackup } from "@/components/stockwell/workspace-backup";
 import { workspaceRequest } from "@/lib/stockwell/workspace-request";
 import type { Audit } from "@/lib/stockwell/workspace";
+import { ROUTES } from "@/lib/config/routes";
+import type { RecoveryBackup } from "@/lib/stockwell/recovery";
 import { useRecoverableState } from "./ui-state-recovery";
+
+type WorkspaceActionResponse = {
+  invite?: string;
+  backup?: RecoveryBackup;
+};
 
 const TIME_ZONES = Intl.supportedValuesOf("timeZone");
 
@@ -19,7 +27,7 @@ export function WorkspaceSettings({
   commitStore,
 }: {
   workspace: Workspace;
-  action: (body: unknown) => Promise<any>;
+  action: (body: unknown) => Promise<WorkspaceActionResponse>;
   cache: Cache;
   store: Store;
   commitStore: (store: Store) => void;
@@ -72,7 +80,7 @@ export function WorkspaceSettings({
       setNotice("Workspace updated.");
       if (result.invite) {
         setCopied(false);
-        setInvite(`${location.origin}/team-sign-up?invite=${encodeURIComponent(result.invite)}`);
+        setInvite(`${location.origin}${ROUTES.teamSignUp}?invite=${encodeURIComponent(result.invite)}`);
         setNotice("Team member added. Share the setup link so they can create their password.");
       }
     } catch (e) {
@@ -186,7 +194,7 @@ export function WorkspaceSettings({
             </label>
             {image && (
               <div className="store-image-preview">
-                <img src={image} alt="Business image preview" />
+                <Image src={image} alt="Business image preview" width={72} height={72} unoptimized />
                 <button type="button" onClick={() => setImage("")}>
                   Remove image
                 </button>

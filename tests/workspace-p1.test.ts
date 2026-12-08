@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { recordTrade, today, type Store } from "../lib/stockwell/model";
-import { correctTrade, closeDay, previousDate, saveExpense } from "../lib/stockwell/operations";
+import { correctTrade, closeDay, saveExpense } from "../lib/stockwell/operations";
 import { validateRecoveryBackup } from "../lib/stockwell/recovery";
 
 test("P1 API controls and recoverable backup/restore", async t => {

@@ -4,7 +4,7 @@ import type { Actor } from "@/lib/stockwell/operations";
 import { GlassSelect } from "@/components/stockwell/glass-select";
 import { Badge, Field, ServerPagination, Stat, Table } from "@/components/stockwell/ui";
 import { csv } from "@/lib/stockwell/downloads";
-import { money, type Store } from "@/lib/stockwell/model";
+import { money, type Contact, type Product, type Store } from "@/lib/stockwell/model";
 import { ArrowDown, ArrowDownUp, ArrowUp, FileText } from "lucide-react";
 import type { Dispatch, SetStateAction } from "react";
 import { useEffect, useState } from "react";
@@ -73,8 +73,8 @@ export function ReportsView({
   const [reportContactQuery, setReportContactQuery] = useRecoverableState("reports.contact-query", "");
   const [reportProductQuery, setReportProductQuery] = useRecoverableState("reports.product-query", "");
   const [expenseCategory, setExpenseCategory] = useRecoverableState("reports.expense-category", "All categories");
-  const reportContacts = useServerCollection<any>({ collection: report === "Supplier ledger" ? "suppliers" : "customers", module: report === "Supplier ledger" ? "Suppliers" : "Customers", query: reportContactQuery, pageSize: 10, enabled: ["Customer business report", "Customer ledger", "Supplier ledger"].includes(report) });
-  const reportProducts = useServerCollection<any>({ collection: "products", query: reportProductQuery, pageSize: 10, enabled: report === "Stock movement report" || report === "Production ledger" });
+  const reportContacts = useServerCollection<Contact>({ collection: report === "Supplier ledger" ? "suppliers" : "customers", module: report === "Supplier ledger" ? "Suppliers" : "Customers", query: reportContactQuery, pageSize: 10, enabled: ["Customer business report", "Customer ledger", "Supplier ledger"].includes(report) });
+  const reportProducts = useServerCollection<Product>({ collection: "products", query: reportProductQuery, pageSize: 10, enabled: report === "Stock movement report" || report === "Production ledger" });
   const makeParams = (all = false) => new URLSearchParams({ report: "1", q: query, from, to, status, paymentMethod, name: report, contact: reportContact, product: reportProduct, category: expenseCategory, manufacturer: manufacturer ? "1" : "0", page: String(page), pageSize: "25", ...(reportSort ? { sortBy: reportSort.column, sortDirection: reportSort.direction } : {}), ...(all ? { all: "1" } : {}) });
   useEffect(() => { setPage(1); }, [query, from, to, status, paymentMethod, report, reportContact, reportProduct, expenseCategory, reportSort?.column, reportSort?.direction]);
   useEffect(() => {
@@ -96,8 +96,9 @@ export function ReportsView({
       let full: ReportData = reportResult;
       if (!samplePreview) {
         const response = await fetch(`/api/workspace?${makeParams(true)}`, { cache: "no-store" });
-        full = await response.json();
-        if (!response.ok) throw new Error((full as any).error || "Could not load report.");
+        const payload = (await response.json()) as ReportData & { error?: string };
+        if (!response.ok) throw new Error(payload.error || "Could not load report.");
+        full = payload;
       }
       if (kind === "csv") csv(report.toLowerCase().replaceAll(" ", "-"), full.columns, full.rows);
       else {

@@ -1,3 +1,4 @@
+import { isPublicSignupDisabled } from "@/lib/config/env";
 import { AuthPageClient } from "./auth-page-client";
 
 export function AuthPage({
@@ -11,7 +12,7 @@ export function AuthPage({
     <AuthPageClient
       signup={signup}
       team={team}
-      allowPublicSignup={process.env.DISABLE_PUBLIC_SIGNUP !== "true"}
+      allowPublicSignup={!isPublicSignupDisabled()}
     />
   );
 }

@@ -28,12 +28,19 @@ export function recordProduction(store: Store, recipe: Recipe, batches: number, 
   validateRecipe(store, recipe);
   check(Number.isInteger(batches) && batches > 0, "Enter a valid number of batches.");
   requireOpenDate(store, date);
-  const ingredients = recipe.ingredients.map(item => ({
-    productId: item.productId,
-    quantity: roundQty(item.quantity * batches),
-    unitCost: store.products.find(product => product.id === item.productId)!.cost,
-  }));
-  for (const item of ingredients) check(stock(store, item.productId) >= item.quantity, `Not enough ${store.products.find(product => product.id === item.productId)!.name} in stock.`);
+  const ingredients = recipe.ingredients.map(item => {
+    const product = store.products.find(candidate => candidate.id === item.productId);
+    if (!product) throw new Error("A recipe ingredient no longer exists.");
+    return {
+      productId: item.productId,
+      quantity: roundQty(item.quantity * batches),
+      unitCost: product.cost,
+    };
+  });
+  for (const item of ingredients) {
+    const product = store.products.find(candidate => candidate.id === item.productId);
+    check(stock(store, item.productId) >= item.quantity, `Not enough ${product?.name || "material"} in stock.`);
+  }
   const outputQuantity = roundQty(recipe.outputQuantity * batches);
   const materialCost = round(ingredients.reduce((sum, item) => sum + item.quantity * item.unitCost, 0));
   const run: ProductionRun = {

@@ -3,14 +3,19 @@ import { hashPassword, verifyPassword } from "better-auth/crypto";
 import { PostgresDialect } from "kysely";
 import { scryptSync, timingSafeEqual } from "node:crypto";
 import type { PoolClient } from "pg";
+import {
+  getCanonicalAuthUrl,
+  getEmailConfig,
+  getEnv,
+  isEmailDeliveryConfigured,
+  isPublicSignupDisabled,
+} from "../config/env";
+import { ROUTES } from "../config/routes";
+import { AppError } from "../errors";
 import { db } from "./database";
 
-function publicSignupDisabled() {
-  return process.env.DISABLE_PUBLIC_SIGNUP === "true";
-}
-
-function passwordResetDeliveryConfigured() {
-  return !!(process.env.RESEND_API_KEY && process.env.RESEND_FROM);
+function passwordResetDeliveryConfigured(): boolean {
+  return isEmailDeliveryConfigured();
 }
 
 async function sendPasswordResetEmail({
@@ -20,21 +25,23 @@ async function sendPasswordResetEmail({
   email: string;
   token: string;
 }) {
-  const baseURL = process.env.BETTER_AUTH_URL || process.env.STOCKWELL_ORIGIN;
-  if (!baseURL || !passwordResetDeliveryConfigured())
-    throw new Error("Password reset email is not configured.");
-  const resetURL = new URL("/reset-password", baseURL);
+  const baseURL = getCanonicalAuthUrl();
+  const emailConfig = getEmailConfig();
+  if (!baseURL || !emailConfig) {
+    throw new AppError("Password reset email is not configured.", 503);
+  }
+  const resetURL = new URL(ROUTES.resetPassword, baseURL);
   resetURL.searchParams.set("token", token);
   const url = resetURL.href;
   const htmlURL = url.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+      Authorization: `Bearer ${emailConfig.apiKey}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      from: process.env.RESEND_FROM,
+      from: emailConfig.from,
       to: [email],
       subject: "Reset your StockHale password",
       text: `Reset your StockHale password: ${url}\n\nThis link expires in one hour and can only be used once. If you did not request a reset, you can safely ignore this email.`,
@@ -46,15 +53,15 @@ async function sendPasswordResetEmail({
 }
 
 function createAuth(database: BetterAuthOptions["database"], allowTeamSignup = false) {
-  const secret = process.env.BETTER_AUTH_SECRET;
-  const baseURL = process.env.BETTER_AUTH_URL || process.env.STOCKWELL_ORIGIN;
-  if (!secret || secret.length < 32 || !baseURL)
-    throw Object.assign(
-      new Error(
-        "Authentication is not configured. Set BETTER_AUTH_SECRET (at least 32 characters) and BETTER_AUTH_URL.",
-      ),
-      { status: 503 },
+  const env = getEnv();
+  const secret = env.BETTER_AUTH_SECRET;
+  const baseURL = getCanonicalAuthUrl();
+  if (!secret || secret.length < 32 || !baseURL) {
+    throw new AppError(
+      "Authentication is not configured. Set BETTER_AUTH_SECRET (at least 32 characters) and BETTER_AUTH_URL.",
+      503,
     );
+  }
   return betterAuth({
     appName: "StockHale",
     secret,
@@ -74,7 +81,7 @@ function createAuth(database: BetterAuthOptions["database"], allowTeamSignup = f
       enabled: true,
       // Better Auth blocks its sign-up API when public signup is disabled.
       // Invited team members use a separately scoped instance that permits signup.
-      disableSignUp: publicSignupDisabled() && !allowTeamSignup,
+      disableSignUp: isPublicSignupDisabled() && !allowTeamSignup,
       minPasswordLength: 12,
       maxPasswordLength: 128,
       revokeSessionsOnPasswordReset: true,

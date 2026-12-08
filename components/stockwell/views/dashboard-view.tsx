@@ -10,6 +10,7 @@ import {
   total,
   type Line,
   type Product,
+  type ProductionRun,
   type Store,
   type Trade,
 } from "@/lib/stockwell/model";
@@ -73,14 +74,17 @@ export function DashboardView({
   const todaySalesSummary = useServerCollection<Trade>({ collection: "invoices", module: "Billing", from: today(), to: today(), pageSize: 1, enabled: canAccess("Billing") });
   const inventoryPage = useServerCollection<Product>({ collection: "products", status: "Low stock", pageSize: 5, enabled: canAccess("Inventory") });
   const inventoryAll = useServerCollection<Product>({ collection: "products", query: quickProductQuery, pageSize: 10, enabled: canAccess("Inventory") });
-  const allDashboardStats = useServerCollection<any>({ collection: "dashboardSummary", module: "Dashboard", pageSize: 1, enabled: canAccess("Billing") || canAccess("Purchases") });
-  const periodStats = useServerCollection<any>({ collection: "dashboardSummary", module: "Billing", from: dashboardFrom, to: today(), pageSize: 1, enabled: canAccess("Billing") });
+  type ProfitSummary = { revenue: number; cogs: number; expenses: number; otherExpenses?: number; otherIncome?: number; damage: number; net: number };
+  type DashboardAggregates = { receivables?: number; payables?: number; profit?: ProfitSummary | null };
+  type PeriodAggregates = { invoiceCount?: number; profit?: ProfitSummary };
+  const allDashboardStats = useServerCollection<Trade, DashboardAggregates>({ collection: "dashboardSummary", module: "Dashboard", pageSize: 1, enabled: canAccess("Billing") || canAccess("Purchases") });
+  const periodStats = useServerCollection<Trade, PeriodAggregates>({ collection: "dashboardSummary", module: "Billing", from: dashboardFrom, to: today(), pageSize: 1, enabled: canAccess("Billing") });
   const receivableStats = allDashboardStats;
   const payableStats = allDashboardStats;
   const allProfitStats = allDashboardStats;
   const periodInvoiceCount = Number(periodStats.aggregates?.invoiceCount || 0);
   const lowStockCount = Number(inventoryPage.aggregates?.lowStock || 0);
-  const productionRuns = useServerCollection<any>({ collection: "productionRuns", from: dashboardFrom || undefined, to: today(), pageSize: 1, enabled: manufacturer });
+  const productionRuns = useServerCollection<ProductionRun>({ collection: "productionRuns", from: dashboardFrom || undefined, to: today(), pageSize: 1, enabled: manufacturer });
   return (
     <>
       <section className="dashboard-summary" aria-label="Sales overview">
@@ -251,19 +255,22 @@ export function DashboardView({
           </div>
           <Table
             headers={["Invoice", "Customer", "Total", "Payment"]}
-            rows={latestInvoices.records.map((t) => [
+            rows={latestInvoices.records.map((t) => {
+              const contactId = t.contactId;
+              return [
                 <button className="link" onClick={() => setInvoice(t)}>
                   {t.number}
                   <small>{t.date}</small>
                 </button>,
-                t.contactId && canAccess("Customers") && openPartyEntries
-                  ? <button type="button" className="link" onClick={() => openPartyEntries("Customer", t.contactId!)}>{cName(t.contactId)}</button>
-                  : cName(t.contactId),
+                contactId && canAccess("Customers") && openPartyEntries
+                  ? <button type="button" className="link" onClick={() => openPartyEntries("Customer", contactId)}>{cName(contactId)}</button>
+                  : cName(contactId),
                 money(total(t)),
                 <Badge tone={balance(s, t) === 0 ? "green" : "amber"}>
                   {paymentStatus(t)}
                 </Badge>,
-              ])}
+              ];
+            })}
             empty="Ready for your first sale"
           />
         </section>}
@@ -335,13 +342,16 @@ export function DashboardView({
           </div>
           <Table
             headers={["Reference", "Supplier", "Amount"]}
-            rows={latestPurchases.records.map((t) => [
+            rows={latestPurchases.records.map((t) => {
+              const contactId = t.contactId;
+              return [
                 t.number,
-                t.contactId && canAccess("Suppliers") && openPartyEntries
-                  ? <button type="button" className="link" onClick={() => openPartyEntries("Supplier", t.contactId!)}>{cName(t.contactId, true)}</button>
-                  : cName(t.contactId, true),
+                contactId && canAccess("Suppliers") && openPartyEntries
+                  ? <button type="button" className="link" onClick={() => openPartyEntries("Supplier", contactId)}>{cName(contactId, true)}</button>
+                  : cName(contactId, true),
                 money(total(t)),
-              ])}
+              ];
+            })}
           />
         </section>}
         {canAccess("Sales") && <section className="card">

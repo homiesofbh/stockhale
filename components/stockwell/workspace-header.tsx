@@ -1,4 +1,5 @@
 "use client";
+import Image from "next/image";
 import styles from "./workspace-header.module.css";
 import { nav, type Module } from "@/components/stockwell/navigation";
 import { useWorkspace } from "@/lib/stockwell/use-workspace";
@@ -156,7 +157,7 @@ export function WorkspaceHeader({
             {unreadCount ? (
               <span aria-hidden="true">{unreadCount > 99 ? "99+" : unreadCount}</span>
             ) : account.image ? (
-              <img src={account.image} alt={account.name} />
+              <Image src={account.image} alt={account.name} width={36} height={36} unoptimized />
             ) : (
               account.name.slice(0, 1)
             )}

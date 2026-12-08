@@ -1,14 +1,13 @@
 "use client";
 import { ReasonDialog } from "../reason-dialog";
 import { reverseVoucher, type Actor } from "@/lib/stockwell/operations";
-import { useState } from "react";
 import { chartAccounts, type Account } from "@/lib/stockwell/accounts";
 import { JournalForm } from "@/components/stockwell/forms/journal-form";
 import { journalTotals, journalAccountBalance, type JournalVoucher } from "@/lib/stockwell/journals";
 import { AccountForm } from "@/components/stockwell/forms/account-form";
 import type { FinancialRow } from "@/lib/stockwell/model";
 import { Badge, Table, Modal, Empty, ServerPagination, SortableHeader, type TableSort } from "@/components/stockwell/ui";
-import { money, round, today, type Store } from "@/lib/stockwell/model";
+import { money, today, type Store } from "@/lib/stockwell/model";
 import { bankBalanceSummary, sharedBankLedger } from "@/lib/stockwell/bank-vouchers";
 import { useServerCollection } from "@/lib/stockwell/use-server-collection";
 import { useRecoverableState } from "../ui-state-recovery";
@@ -30,7 +29,7 @@ type Props = {
   accounting: FinancialRow[];
   inRange: (date: string) => boolean;
 };
-export function AccountHeadsView({ s, matches, query, from, to, accounting, inRange, commit, actor }: Props) {
+export function AccountHeadsView({ s, query, from, to, commit, actor }: Props) {
   const [reversing, setReversing] = useRecoverableState("accounts.reversing", "");
   const [editing, setEditing] = useRecoverableState<Account | null>("accounts.editing", null);
   const [journalEditor, setJournalEditor] = useRecoverableState<JournalVoucher | "new" | null>("accounts.journal-editor", null);
@@ -123,6 +122,7 @@ export function AccountHeadsView({ s, matches, query, from, to, accounting, inRa
         {actor.role === "owner" && !s.journals?.some(v => v.reversalOf === journalDetails.id) && <button className="secondary" onClick={() => { setReversing(journalDetails.id); setJournalDetails(null); }}>Reverse journal</button>}
         <p>Debit {money(journalTotals(journalDetails.lines).debit)} · Credit {money(journalTotals(journalDetails.lines).credit)}</p><p>Posted {journalDetails.postedAt ? new Date(journalDetails.postedAt).toLocaleString("en-PK") : ""} · Locked</p>
       </Modal>}
+      {reversing && <ReasonDialog title="Reverse journal voucher" close={() => setReversing("")} confirm={(reason, date) => commit(reverseVoucher(s, "Journal", reversing, date, reason, actor), "Journal reversal posted. Original retained.")} />}
       <section className="card mt-8">
         <div className="section-head">
           <div><h2>Transactions by account head</h2><p>Monday–Sunday · {activeWeek ? weekLabel(activeWeek) : "No matching transactions"}</p></div>

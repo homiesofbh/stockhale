@@ -16,9 +16,15 @@ export function AccountForm({ s, account, commit }: { s: Store; account?: Accoun
     const text = (key: string) => String(f.get(key) || "").trim();
     try {
       const next = saveAccount(s, {
-        id: account?.id || uid(), name: account?.name || text("name"), code: text("code"), parentId: text("parentId"),
-        type: locked ? account!.type : text("type") as Account["type"], nature: locked ? account!.nature : text("nature") as Account["nature"],
-        openingBalance: locked ? account!.openingBalance : Number(text("openingBalance")), openingDate: locked ? account!.openingDate : text("openingDate"), description: text("description"),
+        id: account?.id || uid(),
+        name: account?.name || text("name"),
+        code: text("code"),
+        parentId: text("parentId"),
+        type: locked && account ? account.type : (text("type") as Account["type"]),
+        nature: locked && account ? account.nature : (text("nature") as Account["nature"]),
+        openingBalance: locked && account ? account.openingBalance : Number(text("openingBalance")),
+        openingDate: locked && account ? account.openingDate : text("openingDate"),
+        description: text("description"),
       });
       commit(next, account ? "Account updated." : "Account added.");
       setError("");

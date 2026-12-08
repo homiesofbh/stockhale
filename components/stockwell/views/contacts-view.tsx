@@ -7,6 +7,7 @@ import {
   money,
   unappliedCreditBalance,
   type Contact,
+  type Payment,
   type Store,
   type Trade,
 } from "@/lib/stockwell/model";
@@ -56,7 +57,7 @@ export function ContactsView({
   const result = useServerCollection<Contact>({ collection: module === "Suppliers" ? "suppliers" : "customers", query, sortBy: sort?.column, sortDirection: sort?.direction, pageSize: 24 });
   const contacts = result.records;
   const tradePage = useServerCollection<Trade>({ collection: module === "Suppliers" ? "purchases" : "invoices", module: module === "Suppliers" ? "Inventory" : "Billing", contactId: detailContact?.id || "", pageSize: 15, enabled: !!detailContact && detailTab === "history" });
-  const paymentPage = useServerCollection<any>({ collection: "payments", module: "Payments", contactId: detailContact?.id || "", pageSize: 15, enabled: !!detailContact && detailTab === "history" });
+  const paymentPage = useServerCollection<Payment>({ collection: "payments", module: "Payments", contactId: detailContact?.id || "", pageSize: 15, enabled: !!detailContact && detailTab === "history" });
   const [ledger, setLedger] = useState<ReportData & { count: number; page: number; pageSize: number } | null>(null);
   const [ledgerPage, setLedgerPage] = useState(1);
   const [ledgerError, setLedgerError] = useState("");
@@ -83,8 +84,9 @@ export function ContactsView({
       if (!full) {
         const params = new URLSearchParams({ report: "1", name: module === "Customers" ? "Customer ledger" : "Supplier ledger", contact: detailContact.id, all: "1" });
         const response = await fetch(`/api/workspace?${params}`, { cache: "no-store" });
-        full = await response.json();
-        if (!response.ok) throw new Error((full as any).error || "Could not load ledger export.");
+        const payload = (await response.json()) as ReportData & { error?: string };
+        if (!response.ok) throw new Error(payload.error || "Could not load ledger export.");
+        full = payload;
         setLedgerExport(full);
       }
       if (!full) throw new Error("Could not load ledger export.");

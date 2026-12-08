@@ -6,6 +6,7 @@ import {
   round,
   subtotal,
   today,
+  type Product,
   type Store,
   type Trade,
 } from "@/lib/stockwell/model";
@@ -45,7 +46,7 @@ export function SalesView({
   const [productId, setProductId] = useRecoverableState("sales.product-filter", "All");
   const [productQuery, setProductQuery] = useRecoverableState("sales.product-query", "");
   const [sort, setSort] = useRecoverableState<TableSort>("sales.sort", null);
-  const productPage = useServerCollection<any>({ collection: "products", query: productQuery, pageSize: 15 });
+  const productPage = useServerCollection<Product>({ collection: "products", query: productQuery, pageSize: 15 });
   const result = useServerCollection<Trade>({ collection: "invoices", module: "Sales", query, from, to, status, paymentMethod, productId: productId === "All" ? "" : productId, sortBy: sort?.column, sortDirection: sort?.direction, pageSize: 20 });
   const selectedInvoices = result.records;
   const selectedLines = selectedInvoices.flatMap(trade => trade.lines.map(line => ({ trade, line })));

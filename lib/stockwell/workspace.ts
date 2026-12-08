@@ -154,21 +154,22 @@ export function createStoreDelta(before: Store, after: Store): StoreDelta {
 }
 
 export function applyStoreDelta(base: Store, delta: StoreDelta): Store {
-  const result: Store = { ...base };
+  const result: Record<string, unknown> = { ...base };
   for (const [key, change] of Object.entries(delta)) {
     if (!Object.hasOwn(collectionModules, key)) throw new Error("Invalid sync delta.");
     if (change.replace && (change.upsert || change.remove)) throw new Error("Invalid sync delta.");
-    const current = (result[key as keyof Store] || []) as unknown[];
-    if (change.replace) { (result as any)[key] = change.replace; continue; }
-    const map = new Map(current.map(value => [(value as {id:string}).id, value]));
+    const existing = result[key];
+    const current = Array.isArray(existing) ? existing : [];
+    if (change.replace) { result[key] = change.replace; continue; }
+    const map = new Map(current.map(value => [(value as { id: string }).id, value]));
     for (const id of change.remove || []) map.delete(id);
     for (const value of change.upsert || []) {
-      if (!value || typeof value !== "object" || typeof (value as {id?:unknown}).id !== "string") throw new Error("Invalid sync delta record.");
-      map.set((value as {id:string}).id, value);
+      if (!value || typeof value !== "object" || typeof (value as { id?: unknown }).id !== "string") throw new Error("Invalid sync delta record.");
+      map.set((value as { id: string }).id, value);
     }
-    (result as any)[key] = [...map.values()];
+    result[key] = [...map.values()];
   }
-  return normalizeStore(result);
+  return normalizeStore(result as Store);
 }
 
 /**

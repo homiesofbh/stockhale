@@ -47,7 +47,6 @@ export function ReturnForm({
   const postedTrades = tradePage.records;
   const selectedOriginalPage = useServerCollection<Trade>({ collection: returnKind === "Sales return" ? "invoices" : "purchases", module: returnKind === "Sales return" ? "Billing" : "Purchases", tradeId: selectedTrade, pageSize: 1, enabled: !!selectedTrade && returnKind !== "Damaged stock" });
   const selectedOriginal = selectedOriginalPage.records.find((t) => t.id === selectedTrade) || trades.find((t) => t.id === selectedTrade);
-  const selectedTradeRecord = selectedOriginal;
   const productPage = useServerCollection<Product>({ collection: "products", query: scan, productIds: returnKind === "Damaged stock" ? [] : selectedOriginal?.lines.map(line => line.productId) || [], pageSize: 100, enabled: returnKind === "Damaged stock" || !!selectedTrade });
   const eligible = productPage.records;
   const selectedLineProducts = new Set(returnLines.map((line) => line.productId).filter(Boolean));
@@ -129,7 +128,8 @@ export function ReturnForm({
             .slice(s.returns.length)
             .reduce((sum, entry) => sum + entry.amount, 0);
           const credit = original ? Math.min(returnValue, Math.max(0, -balance(returned, original))) : 0;
-          const hasParty = !!original?.contactId;
+          const originalContactId = original?.contactId || "";
+          const hasParty = Boolean(original && originalContactId);
           // Walk-in (no contact) has no ledger to hold a credit, so it is always refunded.
           const canRefund = credit > 0 && (
             hasParty ? refundMode === "Refund payment" : true
@@ -142,15 +142,15 @@ export function ReturnForm({
             ? Math.min(credit, Math.round(credit * originalCreditApplied / originalPaid * 100) / 100)
             : 0;
           const cashRefund = Math.round((credit - creditRestore) * 100) / 100;
-          const refundSources = hasParty && cashRefund > 0
-            ? availableContactCreditSources(returned, kind === "Sales return" ? "Customer" : "Supplier", original!.contactId!)
-                .filter(source => source.tradeId === original!.id)
+          const refundSources = original && hasParty && cashRefund > 0
+            ? availableContactCreditSources(returned, kind === "Sales return" ? "Customer" : "Supplier", originalContactId)
+                .filter(source => source.tradeId === original.id)
                 .flatMap(source => source.amount > 0 ? [{ tradeId: source.tradeId, amount: Math.min(cashRefund, source.amount) }] : [])
             : [];
-          let next = canRefund
+          let next = canRefund && original
             ? cashRefund > 0 && hasParty ? recordPayment(returned, {
               id: uid(), date: text(f, "date"), kind: kind === "Sales return" ? "Customer" : "Supplier",
-              contactId: original!.contactId, tradeId: "", accountLevel: true,
+              contactId: originalContactId, tradeId: "", accountLevel: true,
               refundSources, amount: -cashRefund, method: text(f, "refundMethod") || "Cash",
               head: kind === "Sales return" ? "Customer payments" : "Supplier payments",
               notes: `Automatic refund for return ${returned.returns.slice(s.returns.length).map(entry => entry.number).filter(Boolean).join(", ")}`,
@@ -158,41 +158,41 @@ export function ReturnForm({
               id: uid(),
               date: text(f, "date"),
               kind: kind === "Sales return" ? "Customer" : "Supplier",
-              contactId: original!.contactId,
-              tradeId: original!.id,
+              contactId: originalContactId,
+              tradeId: original.id,
               amount: -cashRefund,
               method: text(f, "refundMethod") || "Cash",
               head: kind === "Sales return" ? "Customer payments" : "Supplier payments",
               notes: `Automatic refund for return ${returned.returns.slice(s.returns.length).map(entry => entry.number).filter(Boolean).join(", ")}`,
             }) : returned
             : returned;
-          if (canRefund && creditRestore > 0) {
+          if (canRefund && creditRestore > 0 && original) {
             next = recordPayment(next, {
               id: uid(), date: text(f, "date"), kind: kind === "Sales return" ? "Customer" : "Supplier",
-              contactId: original!.contactId, tradeId: original!.id, amount: -creditRestore,
+              contactId: originalContactId, tradeId: original.id, amount: -creditRestore,
               method: "Credit adjustment", head: kind === "Sales return" ? "Customer payments" : "Supplier payments",
-              notes: `Return credit transferred to advance for ${original!.number}`,
+              notes: `Return credit transferred to advance for ${original.number}`,
             });
             next = recordPayment(next, {
               id: uid(), date: text(f, "date"), kind: kind === "Sales return" ? "Customer" : "Supplier",
-              contactId: original!.contactId, tradeId: "", advance: true, amount: creditRestore,
+              contactId: originalContactId, tradeId: "", advance: true, amount: creditRestore,
               method: "Credit adjustment", head: kind === "Sales return" ? "Customer payments" : "Supplier payments",
-              notes: `Return credit held as advance from ${original!.number}`,
+              notes: `Return credit held as advance from ${original.number}`,
             });
           }
           const keepAsAdvance = credit > 0 && hasParty && refundMode === "Keep as advance";
-          if (keepAsAdvance) {
+          if (keepAsAdvance && original) {
             next = recordPayment(next, {
               id: uid(), date: text(f, "date"), kind: kind === "Sales return" ? "Customer" : "Supplier",
-              contactId: original!.contactId, tradeId: original!.id, amount: -credit,
+              contactId: originalContactId, tradeId: original.id, amount: -credit,
               method: "Credit adjustment", head: kind === "Sales return" ? "Customer payments" : "Supplier payments",
-              notes: `Return credit transferred to advance for ${original!.number}`,
+              notes: `Return credit transferred to advance for ${original.number}`,
             });
             next = recordPayment(next, {
               id: uid(), date: text(f, "date"), kind: kind === "Sales return" ? "Customer" : "Supplier",
-              contactId: original!.contactId, tradeId: "", advance: true, amount: credit,
+              contactId: originalContactId, tradeId: "", advance: true, amount: credit,
               method: "Credit adjustment", head: kind === "Sales return" ? "Customer payments" : "Supplier payments",
-              notes: `Return credit held as advance from ${original!.number}`,
+              notes: `Return credit held as advance from ${original.number}`,
             });
           }
           commit(
@@ -287,12 +287,12 @@ export function ReturnForm({
           </div>
           {returnLines.map((line, index) => {
             const lineProduct = productPage.records.find((p) => p.id === line.productId) || s.products.find((p) => p.id === line.productId);
-            const originalLines = selectedOriginal?.lines.filter((item: any) => item.productId === line.productId) || [];
-            const originalQty = originalLines.reduce((sum: number, item: any) => sum + item.qty, 0);
+            const originalLines = selectedOriginal?.lines.filter((item) => item.productId === line.productId) || [];
+            const originalQty = originalLines.reduce((sum, item) => sum + item.qty, 0);
             const lineReturnedQty = Number((productReturns.meta?.returnedByProduct as Record<string, number> | undefined)?.[line.productId] || 0);
             const lineRemainingQty = selectedOriginal && line.productId ? roundQty(Math.max(0, originalQty - lineReturnedQty)) : undefined;
             const lineUom = lineProduct?.unit || "piece";
-            const linePrice = originalLines.reduce((sum: number, item: any) => sum + item.qty * item.price, 0) / (originalQty || 1);
+            const linePrice = originalLines.reduce((sum, item) => sum + item.qty * item.price, 0) / (originalQty || 1);
             return (
               <div className="return-line" key={line.id}>
                 <Field label={`Product ${index + 1}`}><div className="server-select-field">

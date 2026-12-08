@@ -1,160 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, RefreshCw, Search, Users } from "lucide-react";
-import { workspaceRequest } from "@/lib/stockwell/workspace-request";
+import { ArrowLeft, RefreshCw } from "lucide-react";
+import { useAdminPanel } from "@/hooks/use-admin-panel";
+import type { AdminOverviewDto } from "@/lib/dto/admin.dto";
+import { AdminTestimonialsSection } from "./admin/admin-testimonials-section";
+import { AdminWorkspacesSection } from "./admin/admin-workspaces-section";
 
-/* -------------------------------------------------------------------------- */
-/* Types                                                                      */
-/* -------------------------------------------------------------------------- */
-
-type Workspace = {
-  id: string;
-  name: string;
-  owner: { name: string; email: string };
-  accountCreatedAt: string;
-  lastActivityAt: string | null;
-  subscription: string;
-  trialStartedAt: string | null;
-  trialEndsAt: string | null;
-  planActive: boolean;
-  planActivatedAt: string | null;
-  planExpiresAt: string | null;
-  locked: boolean;
-  accessRevokedAt: string | null;
-  countryCode: string | null;
-  price: { currency: string; monthly: number; yearly: number };
-  memberCount: number;
-  workforceEmailCount: number;
-  usage: {
-    products: number;
-    sales: number;
-    purchases: number;
-    customers: number;
-    suppliers: number;
-    activity: number;
-    revision: number;
-  };
-};
-
-type Overview = {
-  plans: string[];
-  totals: { users: number; workspaces: number; workforceEmails: number };
-  workspaces: Workspace[];
-  filteredCount: number;
-  page: number;
-  pageSize: number;
-};
-
-type Testimonial = {
-  id: string;
-  name: string;
-  business: string;
-  quote: string;
-  rating: number;
-  status: string;
-  createdAt: string;
-  workspaceName: string;
-  ownerEmail: string;
-};
-
-type Tone = "green" | "amber" | "neutral";
-type WorkspaceSort =
-  | "alphabetical"
-  | "accountCreated"
-  | "planActivated"
-  | "planExpires"
-  | "subscription";
-
-/* -------------------------------------------------------------------------- */
-/* Helpers                                                                    */
-/* -------------------------------------------------------------------------- */
-
-const PRICES: Record<"PKR" | "USD", Record<string, [number, number]>> = {
-  PKR: {
-    Starter: [999, 9990],
-    Growth: [2499, 24990],
-    Business: [5999, 59990],
-    Pro: [5999, 59990],
-  },
-  USD: {
-    Starter: [12, 120],
-    Growth: [29, 290],
-    Business: [69, 690],
-    Pro: [69, 690],
-  },
-};
-
-const dateFormatter = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
-
-function formatDate(value: string | null | undefined) {
-  return value ? dateFormatter.format(new Date(value)) : "Not recorded";
-}
-
-function planLabel(plan: string, countryCode: string | null) {
-  if (plan === "Free") return "Free · no paid access";
-  if (plan === "Enterprise") return "Enterprise · custom";
-
-  const currency = countryCode === "PK" ? "PKR" : "USD";
-  const [monthly, yearly] = PRICES[currency][plan] ?? [0, 0];
-  const name = plan === "Pro" ? "Pro (legacy)" : plan;
-
-  return `${name} · ${currency} ${monthly.toLocaleString()}/mo · ${yearly.toLocaleString()}/yr`;
-}
-
-function getAccess(item: Workspace): { label: string; tone: Tone } {
-  if (item.planActive) return { label: "Active", tone: "green" };
-
-  if (item.locked) {
-    const trialExpired =
-      !!item.trialEndsAt && Date.now() >= Date.parse(item.trialEndsAt);
-    return {
-      label: trialExpired ? "Trial expired · locked" : "Access revoked · locked",
-      tone: "amber",
-    };
-  }
-
-  if (item.trialStartedAt) return { label: "Trial active", tone: "neutral" };
-  return { label: "Legacy access", tone: "neutral" };
-}
-
-function errorMessage(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback;
-}
-
-async function fetchJson<T>(url: string, fallback: string): Promise<T> {
-  const response = await fetch(url, { cache: "no-store" });
-  const value = await response.json();
-  if (!response.ok) throw new Error(value.error || fallback);
-  return value as T;
-}
-
-/* -------------------------------------------------------------------------- */
-/* Small presentational pieces                                                */
-/* -------------------------------------------------------------------------- */
-
-function Badge({ tone, children }: { tone: Tone; children: React.ReactNode }) {
-  const className = tone === "neutral" ? "badge" : `badge ${tone}`;
-  return <span className={className}>{children}</span>;
-}
-
-function Stars({ rating }: { rating: number }) {
-  return (
-    <span
-      className="admin-stars"
-      role="img"
-      aria-label={`${rating} out of 5 stars`}
-    >
-      {"★".repeat(rating)}
-      {"☆".repeat(Math.max(0, 5 - rating))}
-    </span>
-  );
-}
-
-function Totals({ totals }: { totals: Overview["totals"] }) {
+function Totals({ totals }: { totals: AdminOverviewDto["totals"] }) {
   const items = [
     { label: "Registered users", value: totals.users },
     { label: "Workspaces", value: totals.workspaces },
@@ -173,172 +25,11 @@ function Totals({ totals }: { totals: Overview["totals"] }) {
   );
 }
 
-/* -------------------------------------------------------------------------- */
-/* Component                                                                  */
-/* -------------------------------------------------------------------------- */
-
 export function AdminPanel({ onBack }: { onBack: () => void }) {
-  const [data, setData] = useState<Overview | null>(null);
-  const [testimonials, setTestimonials] = useState<Testimonial[]>([]);
-  const [error, setError] = useState("");
-  const [reviewsError, setReviewsError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [busy, setBusy] = useState("");
-  const [query, setQuery] = useState("");
-  const [subscriptionFilter, setSubscriptionFilter] = useState("All");
-  const [sortBy, setSortBy] = useState<WorkspaceSort>("alphabetical");
-  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
-  const [workspacePage, setWorkspacePage] = useState(1);
-  const workspacePageSize = 10;
-
-  function updateSort(value: string) {
-    const [field, direction] = value.split(":") as [WorkspaceSort, "asc" | "desc"];
-    setSortBy(field);
-    setSortDirection(direction);
-  }
-
-  /* ---------- Data loading ---------- */
-
-  const load = useCallback(async () => {
-    setError("");
-    setReviewsError("");
-
-    const [overview, reviews] = await Promise.allSettled([
-      fetchJson<Overview>(
-        `/api/workspace?admin=overview&q=${encodeURIComponent(query)}&subscription=${encodeURIComponent(subscriptionFilter)}&sort=${sortBy}&direction=${sortDirection}&page=${workspacePage}&pageSize=${workspacePageSize}`,
-        "Could not load admin overview.",
-      ),
-      fetchJson<{ testimonials?: Testimonial[] }>(
-        "/api/workspace?admin=testimonials",
-        "Could not load testimonials.",
-      ),
-    ]);
-
-    if (overview.status === "fulfilled") setData(overview.value);
-    else setError(errorMessage(overview.reason, "Could not load admin overview."));
-
-    if (reviews.status === "fulfilled")
-      setTestimonials(reviews.value.testimonials ?? []);
-    else
-      setReviewsError(errorMessage(reviews.reason, "Could not load testimonials."));
-  }, [query, subscriptionFilter, sortBy, sortDirection, workspacePage]);
-
-  /* ---------- Actions ---------- */
-
-  async function run(id: string, fallback: string, task: () => Promise<string>) {
-    setBusy(id);
-    setError("");
-    setNotice("");
-    try {
-      setNotice(await task());
-      await load();
-    } catch (e) {
-      setError(errorMessage(e, fallback));
-    } finally {
-      setBusy("");
-    }
-  }
-
-  function reviewTestimonial(id: string, status: "approved" | "denied") {
-    return run(id, "Could not review testimonial.", async () => {
-      await workspaceRequest({ action: "testimonial-review", id, status });
-      return status === "approved"
-        ? "Testimonial approved and published."
-        : "Testimonial denied.";
-    });
-  }
-
-  function changePlan(workspaceId: string, subscription: string) {
-    const current = data?.workspaces.find((item) => item.id === workspaceId);
-    if (subscription !== "Free" && subscription !== current?.subscription && current?.planActive) {
-      window.alert("Cancel the active plan before changing it.");
-      void load();
-      return;
-    }
-    const term = subscription === "Free" ? undefined : window.prompt("Plan term: enter monthly or yearly.", "monthly")?.trim().toLowerCase();
-    if (subscription !== "Free" && term !== "monthly" && term !== "yearly") {
-      void load();
-      return;
-    }
-    return run(workspaceId, "Subscription could not be updated.", async () => {
-      const result = await workspaceRequest({
-        action: "admin-subscription",
-        workspaceId,
-        subscription,
-        term,
-      });
-      if (result.error) throw new Error(result.error);
-      return `${result.subscription} ${term || "plan"} access ${result.planActive ? "activated" : "deactivated"}${result.planExpiresAt ? ` through ${formatDate(result.planExpiresAt)}` : ""}.`;
-    });
-  }
-
-  function cancelPlan(workspace: Workspace) {
-    const confirmed = window.confirm(
-      `Cancel the ${workspace.subscription} plan for "${workspace.name}"? Access is revoked immediately.`,
-    );
-    if (!confirmed) return;
-
-    return run(workspace.id, "Plan could not be cancelled.", async () => {
-      const result = await workspaceRequest({
-        action: "admin-cancel-subscription",
-        workspaceId: workspace.id,
-      });
-      if (result.error) throw new Error(result.error);
-      return "Plan cancelled and access revoked immediately.";
-    });
-  }
-
-  function renewPlan(workspace: Workspace) {
-    if (workspace.planActive) return;
-    const term = window.prompt("Renewal term: enter monthly or yearly.", "monthly")?.trim().toLowerCase();
-    if (term !== "monthly" && term !== "yearly") return;
-    return run(workspace.id, "Plan could not be renewed.", async () => {
-      const result = await workspaceRequest({
-        action: "admin-renew-subscription",
-        workspaceId: workspace.id,
-        term,
-      });
-      if (result.error) throw new Error(result.error);
-      return `${result.subscription} renewed for ${term} through ${formatDate(result.planExpiresAt)}.`;
-    });
-  }
-
-  /* ---------- Derived data ---------- */
-
-  const pendingCount = testimonials.filter((t) => t.status === "pending").length;
-
-  // Pending submissions first so they are never buried.
-  const sortedTestimonials = useMemo(
-    () =>
-      [...testimonials].sort((a, b) => {
-        const aPending = a.status === "pending" ? 0 : 1;
-        const bPending = b.status === "pending" ? 0 : 1;
-        return aPending - bPending || b.createdAt.localeCompare(a.createdAt);
-      }),
-    [testimonials],
-  );
-
-  const filteredCount = data?.filteredCount || 0;
-  const workspacePageCount = Math.max(1, Math.ceil(filteredCount / workspacePageSize));
-  const workspaces = data?.workspaces || [];
-
-  useEffect(() => {
-    setWorkspacePage(1);
-  }, [query, subscriptionFilter, sortBy, sortDirection]);
-
-  useEffect(() => {
-    setWorkspacePage((page) => Math.min(page, workspacePageCount));
-  }, [workspacePageCount]);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => void load(), 200);
-    return () => window.clearTimeout(timer);
-  }, [load]);
-
-  /* ---------- Render ---------- */
+  const admin = useAdminPanel();
 
   return (
-    <section className="admin-page" aria-busy={!data && !error}>
+    <section className="admin-page" aria-busy={!admin.data && !admin.error}>
       <div className="page-heading">
         <div>
           <span className="eyebrow">ADMINISTRATION</span>
@@ -352,7 +43,7 @@ export function AdminPanel({ onBack }: { onBack: () => void }) {
           <button
             type="button"
             className="secondary-button"
-            onClick={() => void load()}
+            onClick={() => void admin.load()}
           >
             <RefreshCw size={16} /> Refresh
           </button>
@@ -362,347 +53,55 @@ export function AdminPanel({ onBack }: { onBack: () => void }) {
         </div>
       </div>
 
-      {error && (
+      {admin.error && (
         <div className="error-banner" role="alert">
-          {error}
+          {admin.error}
         </div>
       )}
-      {notice && (
+      {admin.notice && (
         <p className="admin-notice" role="status">
-          {notice}
+          {admin.notice}
         </p>
       )}
-      {!data && !error && <div className="admin-loading">Loading admin overview…</div>}
+      {!admin.data && !admin.error && (
+        <div className="admin-loading">Loading admin overview…</div>
+      )}
 
-      {data && (
+      {admin.data && (
         <>
-          <Totals totals={data.totals} />
+          <Totals totals={admin.data.totals} />
 
-          {/* ---------------- Testimonials ---------------- */}
-          <section className="admin-block" aria-labelledby="admin-reviews-title">
-            <header className="admin-block-head">
-              <div>
-                <span className="eyebrow">TESTIMONIALS</span>
-                <h2 id="admin-reviews-title">Owner submissions</h2>
-                <p>Approve submissions to publish them, or deny them.</p>
-              </div>
-              {pendingCount > 0 && (
-                <Badge tone="amber">{pendingCount} pending</Badge>
-              )}
-            </header>
+          <AdminTestimonialsSection
+            testimonials={admin.sortedTestimonials}
+            pendingCount={admin.pendingCount}
+            reviewsError={admin.reviewsError}
+            busyId={admin.busy}
+            onReview={(id, status) => void admin.reviewTestimonial(id, status)}
+          />
 
-            {reviewsError && (
-              <div className="error-banner" role="alert">
-                {reviewsError}
-              </div>
-            )}
-
-            {!reviewsError && sortedTestimonials.length === 0 ? (
-              <p className="admin-empty">No testimonials submitted.</p>
-            ) : (
-              <div className="admin-table-wrap">
-                <table className="admin-table admin-table-reviews">
-                  <thead>
-                    <tr>
-                      <th scope="col">Workspace / owner</th>
-                      <th scope="col">Testimonial</th>
-                      <th scope="col">Status</th>
-                      <th scope="col">Review</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {sortedTestimonials.map((t) => {
-                      const pending = t.status === "pending";
-                      const tone: Tone =
-                        t.status === "approved"
-                          ? "green"
-                          : pending
-                            ? "amber"
-                            : "neutral";
-
-                      return (
-                        <tr key={t.id}>
-                          <td>
-                            <strong>{t.workspaceName}</strong>
-                            <small>
-                              {t.name} · {t.ownerEmail}
-                            </small>
-                            {t.business && <small>{t.business}</small>}
-                          </td>
-                          <td>
-                            <Stars rating={t.rating} />
-                            <p className="admin-quote">{t.quote}</p>
-                          </td>
-                          <td>
-                            <Badge tone={tone}>{t.status}</Badge>
-                          </td>
-                          <td>
-                            {pending ? (
-                              <div className="admin-actions">
-                                <button
-                                  type="button"
-                                  className="primary"
-                                  disabled={busy === t.id}
-                                  onClick={() =>
-                                    void reviewTestimonial(t.id, "approved")
-                                  }
-                                >
-                                  Approve
-                                </button>
-                                <button
-                                  type="button"
-                                  className="secondary-button"
-                                  disabled={busy === t.id}
-                                  onClick={() =>
-                                    void reviewTestimonial(t.id, "denied")
-                                  }
-                                >
-                                  Deny
-                                </button>
-                              </div>
-                            ) : (
-                              <span className="muted">Reviewed</span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-
-          {/* ---------------- Workspaces ---------------- */}
-          <section className="admin-block" aria-labelledby="admin-workspaces-title">
-            <header className="admin-block-head">
-              <div>
-                <span className="eyebrow">WORKSPACES</span>
-                <h2 id="admin-workspaces-title">Plans &amp; access</h2>
-                <p>
-                  {filteredCount === 0
-                    ? "No matching workspaces."
-                    : `Showing ${(workspacePage - 1) * workspacePageSize + 1}–${Math.min(
-                        workspacePage * workspacePageSize,
-                        filteredCount,
-                      )} of ${filteredCount} workspaces.`}
-                </p>
-              </div>
-              <div className="admin-workspace-controls">
-                <label className="admin-search">
-                  <Search size={16} aria-hidden="true" />
-                  <span className="sr-only">Search workspaces</span>
-                  <input
-                    type="search"
-                    placeholder="Search name, email or ID"
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                  />
-                </label>
-                <label className="admin-control-field">
-                  <span>Subscription</span>
-                  <select value={subscriptionFilter} onChange={(event) => setSubscriptionFilter(event.target.value)}>
-                    <option value="All">All plans</option>
-                    {data.plans.map((plan) => <option key={plan} value={plan}>{plan}</option>)}
-                  </select>
-                </label>
-                <label className="admin-control-field admin-sort-field">
-                  <span>Sort by</span>
-                  <select value={`${sortBy}:${sortDirection}`} onChange={(event) => updateSort(event.target.value)}>
-                    <option value="alphabetical:asc">Alphabetical · A–Z</option>
-                    <option value="alphabetical:desc">Alphabetical · Z–A</option>
-                    <option value="accountCreated:asc">Account created · Oldest first</option>
-                    <option value="accountCreated:desc">Account created · Newest first</option>
-                    <option value="planActivated:asc">Plan activation · Oldest first</option>
-                    <option value="planActivated:desc">Plan activation · Newest first</option>
-                    <option value="planExpires:asc">Plan expiration · Soonest first</option>
-                    <option value="planExpires:desc">Plan expiration · Latest first</option>
-                    <option value="subscription:asc">Subscription · A–Z</option>
-                    <option value="subscription:desc">Subscription · Z–A</option>
-                  </select>
-                </label>
-              </div>
-            </header>
-
-            <div className="admin-table-wrap">
-              <table className="admin-table admin-table-workspaces">
-                <thead>
-                  <tr>
-                    <th scope="col">Owner / workspace</th>
-                    <th scope="col">Region &amp; price</th>
-                    <th scope="col">Usage</th>
-                    <th scope="col">Plan &amp; access</th>
-                    <th scope="col">Dates</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {workspaces.map((item) => {
-                    const access = getAccess(item);
-                    const isBusy = busy === item.id;
-
-                    return (
-                      <tr key={item.id}>
-                        <td>
-                          <strong>{item.owner.name || item.owner.email}</strong>
-                          <small>{item.owner.email}</small>
-                          <span className="admin-workspace-name">{item.name}</span>
-                          <small className="admin-id" title={item.id}>
-                            ID {item.id}
-                          </small>
-                          <span className="admin-member-count">
-                            <Users size={13} aria-hidden="true" />
-                            {item.memberCount}{" "}
-                            {item.memberCount === 1 ? "member" : "members"}
-                          </span>
-                        </td>
-
-                        <td>
-                          <strong>
-                            {item.countryCode || "Unknown · USD default"}
-                          </strong>
-                          {item.subscription === "Enterprise" ? (
-                            <small>Custom pricing</small>
-                          ) : item.subscription === "Free" ? (
-                            <small>No paid plan selected</small>
-                          ) : (
-                            <>
-                              <small>
-                                {item.price.currency}{" "}
-                                {item.price.monthly.toLocaleString()} / month
-                              </small>
-                              <small>
-                                {item.price.currency}{" "}
-                                {item.price.yearly.toLocaleString()} / year
-                              </small>
-                            </>
-                          )}
-                        </td>
-
-                        <td>
-                          <dl className="admin-usage">
-                            <div>
-                              <dt>Products</dt>
-                              <dd>{item.usage.products}</dd>
-                            </div>
-                            <div>
-                              <dt>Sales</dt>
-                              <dd>{item.usage.sales}</dd>
-                            </div>
-                            <div>
-                              <dt>Purchases</dt>
-                              <dd>{item.usage.purchases}</dd>
-                            </div>
-                            <div>
-                              <dt>Customers</dt>
-                              <dd>{item.usage.customers}</dd>
-                            </div>
-                            <div>
-                              <dt>Suppliers</dt>
-                              <dd>{item.usage.suppliers}</dd>
-                            </div>
-                            <div>
-                              <dt>Activity</dt>
-                              <dd>{item.usage.activity}</dd>
-                            </div>
-                          </dl>
-                        </td>
-
-                        <td>
-                          <select
-                            aria-label={`Subscription for ${item.name}`}
-                            value={item.subscription}
-                            disabled={isBusy}
-                            onChange={(event) =>
-                              void changePlan(item.id, event.target.value)
-                            }
-                          >
-                            {data.plans.map((plan) => (
-                              <option key={plan} value={plan}>
-                                {planLabel(plan, item.countryCode)}
-                              </option>
-                            ))}
-                          </select>
-                          <div className="admin-access">
-                            <Badge tone={access.tone}>{access.label}</Badge>
-                            {item.subscription !== "Free" && !item.planActive && (
-                              <button
-                                type="button"
-                                className="admin-danger-link"
-                                disabled={isBusy}
-                                onClick={() => void renewPlan(item)}
-                              >
-                                Renew plan
-                              </button>
-                            )}
-                            {item.planActive && (
-                              <button
-                                type="button"
-                                className="admin-danger-link"
-                                disabled={isBusy}
-                                onClick={() => void cancelPlan(item)}
-                              >
-                                Cancel plan
-                              </button>
-                            )}
-                          </div>
-                        </td>
-
-                        <td>
-                          <dl className="admin-dates">
-                            <div>
-                              <dt>Account created</dt>
-                              <dd>{formatDate(item.accountCreatedAt)}</dd>
-                            </div>
-                            <div>
-                              <dt>Last activity</dt>
-                              <dd>{formatDate(item.lastActivityAt)}</dd>
-                            </div>
-                            <div>
-                              <dt>Plan activated</dt>
-                              <dd>
-                                {formatDate(
-                                  item.planActivatedAt ||
-                                    (item.planActive ? item.trialStartedAt : null),
-                                )}
-                              </dd>
-                            </div>
-                            <div>
-                              <dt>Plan expires</dt>
-                              <dd>{formatDate(item.planExpiresAt)}</dd>
-                            </div>
-                            {item.trialStartedAt && (
-                              <div>
-                                <dt>Trial</dt>
-                                <dd>
-                                  {formatDate(item.trialStartedAt)} →{" "}
-                                  {formatDate(item.trialEndsAt)}
-                                </dd>
-                              </div>
-                            )}
-                          </dl>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-
-              {workspaces.length === 0 && (
-                <p className="admin-empty">
-                  {data.totals.workspaces === 0
-                    ? "No workspaces yet."
-                    : "No workspaces match your search."}
-                </p>
-              )}
-              {filteredCount > workspacePageSize && (
-                <nav className="admin-pagination" aria-label="Workspace pages">
-                  <button type="button" className="secondary-button" disabled={workspacePage === 1} onClick={() => setWorkspacePage((page) => page - 1)}>Previous</button>
-                  <span>Page {workspacePage} of {workspacePageCount}</span>
-                  <button type="button" className="secondary-button" disabled={workspacePage === workspacePageCount} onClick={() => setWorkspacePage((page) => page + 1)}>Next</button>
-                </nav>
-              )}
-            </div>
-          </section>
+          <AdminWorkspacesSection
+            plans={admin.data.plans}
+            totalWorkspaces={admin.data.totals.workspaces}
+            workspaces={admin.workspaces}
+            filteredCount={admin.filteredCount}
+            workspacePage={admin.workspacePage}
+            workspacePageSize={admin.workspacePageSize}
+            workspacePageCount={admin.workspacePageCount}
+            query={admin.query}
+            subscriptionFilter={admin.subscriptionFilter}
+            sortBy={admin.sortBy}
+            sortDirection={admin.sortDirection}
+            busyId={admin.busy}
+            onQueryChange={admin.setQuery}
+            onSubscriptionFilterChange={admin.setSubscriptionFilter}
+            onSortChange={admin.updateSort}
+            onPageChange={admin.setWorkspacePage}
+            onChangePlan={(workspaceId, subscription) =>
+              void admin.changePlan(workspaceId, subscription)
+            }
+            onRenewPlan={(workspace) => void admin.renewPlan(workspace)}
+            onCancelPlan={(workspace) => void admin.cancelPlan(workspace)}
+          />
         </>
       )}
     </section>

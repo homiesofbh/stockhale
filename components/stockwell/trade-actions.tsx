@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { correctTrade, deleteDraft, deletePaidPurchase, postTrade, updateDraft, unpostTrade, type Actor } from "@/lib/stockwell/operations";
-import { availableAdvancePayments, isPosted, money, orderedUnits, requiresWholeQuantity, round, tradeLineUnit, subtotal, today, total, type Store, type Trade } from "@/lib/stockwell/model";
+import { availableAdvancePayments, isPosted, money, orderedUnits, requiresWholeQuantity, round, tradeLineUnit, subtotal, today, total, type Product, type Store, type Trade } from "@/lib/stockwell/model";
 import { Field, Modal, Table, NumericInput} from "./ui";
 import { GlassSelect } from "./glass-select";
 import { useServerCollection } from "@/lib/stockwell/use-server-collection";
@@ -17,7 +17,7 @@ export function TradeActions({ s, trade, kind, actor, commit }: { s: Store; trad
   const history = (s.corrections || []).filter(c => c.tradeId === trade.id);
   const canDeleteOwnSaleDraft = kind === "Sale" && trade.status === "draft" && trade.createdBy === actor.id;
   const [productQuery, setProductQuery] = useState("");
-  const products = useServerCollection<any>({ collection: "products", query: productQuery, pageSize: 20, enabled: open });
+  const products = useServerCollection<Product>({ collection: "products", query: productQuery, pageSize: 20, enabled: open });
   function perform(fn: () => Store, message: string) { try { commit(fn(), message); setOpen(false); } catch (e) { setError(e instanceof Error ? e.message : "Action failed."); } }
   const posted = isPosted(trade), editable = trade.status === "draft" || actor.role === "owner" && posted;
   const [applyAdvance, setApplyAdvance] = useState(false);

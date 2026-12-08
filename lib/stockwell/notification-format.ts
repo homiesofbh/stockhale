@@ -1,5 +1,16 @@
 import { balance, money, total, type Store, type Trade } from "./model";
 
+function isTradeRecord(record: Record<string, unknown>): record is Record<string, unknown> & Trade {
+  return (
+    typeof record.id === "string" &&
+    typeof record.number === "string" &&
+    typeof record.date === "string" &&
+    Array.isArray(record.lines) &&
+    typeof record.discount === "number" &&
+    typeof record.tax === "number"
+  );
+}
+
 /** Human-readable party and amount context for an activity record link. */
 export function activityRecordSummary(record: Record<string, unknown>, store: Store) {
   const contactId = [record.contactId, record.customerId, record.supplierId].find(value => typeof value === "string");
@@ -12,11 +23,10 @@ export function activityRecordSummary(record: Record<string, unknown>, store: St
           : typeof record.walkInName === "string" && record.walkInName ? `Walk-in: ${record.walkInName}`
             : typeof record.partner === "string" ? `Partner: ${record.partner}` : "";
   const details = party ? [party] : [];
-  if (Array.isArray(record.lines) && typeof record.discount === "number" && typeof record.tax === "number") {
-    const trade = record as unknown as Trade;
-    details.push(`Total: ${money(total(trade))}`);
+  if (isTradeRecord(record)) {
+    details.push(`Total: ${money(total(record))}`);
     if (typeof record.paid === "number") details.push(`Paid: ${money(record.paid)}`);
-    details.push(`Due: ${money(balance(store, trade))}`);
+    details.push(`Due: ${money(balance(store, record))}`);
   } else if (typeof record.amount === "number") {
     details.push(`Amount: ${money(record.amount)}`);
   }

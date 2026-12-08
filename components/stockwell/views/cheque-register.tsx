@@ -1,16 +1,16 @@
 "use client";
 import { useState } from "react";
 import { cashChequeSettlement, changeCheque, type Actor, type ChequeEvent } from "@/lib/stockwell/operations";
-import { money, today, type Store } from "@/lib/stockwell/model";
+import { money, today, type Payment, type Store } from "@/lib/stockwell/model";
 import { Badge, Field, Modal, ServerPagination, Table } from "../ui";
 import { GlassSelect } from "../glass-select";
 import { useServerCollection } from "@/lib/stockwell/use-server-collection";
 export function ChequeRegister({ s, actor, commit, query = "" }: { s: Store; actor: Actor; commit: (s: Store, message: string) => void; query?: string }) {
   const [status, setStatus] = useState("All"), [action, setAction] = useState<{ id: string; status: ChequeEvent["status"] } | null>(null), [error, setError] = useState("");
-  const result = useServerCollection<any>({ collection: "chequeRegister", status, query, pageSize: 25 });
+  const result = useServerCollection<Payment>({ collection: "chequeRegister", status, query, pageSize: 25 });
   const actionHistory = useServerCollection<ChequeEvent>({ collection: "chequeEvents", contactId: action?.id || "", pageSize: 20, enabled: !!action });
   const cheques = result.records;
-  const paymentPage = useServerCollection<any>({ collection: "payments", module: "Payments", query: action?.id || "", pageSize: 1, enabled: !!action });
+  const paymentPage = useServerCollection<Payment>({ collection: "payments", module: "Payments", query: action?.id || "", pageSize: 1, enabled: !!action });
   const payment = action && (s.payments.find(p => p.id === action.id) || paymentPage.records.find(p => p.id === action.id));
   const forwarded = payment && (s.crossCheques || []).find(c => c.sourcePaymentId === payment.id);
   return <><section className="card"><div className="section-head"><div><h2>Received / issued cheques</h2><p>Expected dates never clear cheques automatically. Record supplier payments against the whole supplier account; customer payments remain bill-linked.</p></div><Field label="Cheque status"><GlassSelect value={status} onValueChange={setStatus}><option>All</option>{["pending", "cleared", "bounced", "cancelled"].map(v => <option key={v}>{v}</option>)}</GlassSelect></Field></div>

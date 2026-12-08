@@ -9,7 +9,7 @@ export type BankVoucher = {
   accountId: string; toAccountId: string; counterAccountId: string; amount: number;
   reference: string; notes: string; status: "draft" | "posted"; createdAt: number; postedAt?: string;
 };
-const check = (ok: boolean, message: string) => { if (!ok) throw new Error(message); };
+function check(ok: unknown, message: string): asserts ok { if (!ok) throw new Error(message); }
 export function sharedBankLedger(s: Store) {
   return chartAccounts(s).find(account => account.name.trim().toLowerCase() === "bank" && account.type === "Asset" && !account.parentId) ||
     chartAccounts(s).find(account => account.code === "L0005" && account.type === "Asset");
@@ -60,23 +60,23 @@ export function validateBanks(s: Store, before?: Store) {
     check(Number.isFinite(v.amount) && v.amount > 0 && Number.isSafeInteger(Math.round(v.amount * 100)) && round(v.amount) === v.amount, "Amount must be positive with at most two decimals.");
     check(Number.isFinite(v.createdAt) && v.createdAt > 0 && typeof v.reference === "string" && v.reference.length <= 200 && typeof v.notes === "string" && v.notes.length <= 2000, "Invalid voucher details.");
     const bank = banks.find(a => a.id === v.accountId);
-    check(!!bank, "Select an existing bank or wallet.");
+    check(bank, "Select an existing bank or wallet.");
     const destination = banks.find(a => a.id === v.toAccountId);
-    if (v.kind === "Transfer") check(!!destination && destination.id !== bank!.id && v.counterAccountId === "", "Transfers need two different accounts.");
+    if (v.kind === "Transfer") check(destination && destination.id !== bank.id && v.counterAccountId === "", "Transfers need two different accounts.");
     else check(v.toAccountId === "" && !!chart.find(a => a.id === v.counterAccountId) && (!banks.some(a => a.ledgerAccountId === v.counterAccountId) || v.counterAccountId === chart.find(a => a.name === "Cash" && a.type === "Asset")?.id), "Select a counter-account; use Transfer for another bank or wallet.");
     const old = before?.bankVouchers?.find(a => a.id === v.id);
-    if (before && (!old || JSON.stringify(old) !== JSON.stringify(v))) check(bank!.active !== false && (v.kind !== "Transfer" || destination!.active !== false), "Inactive payment accounts cannot be used for new vouchers.");
+    if (before && (!old || JSON.stringify(old) !== JSON.stringify(v))) check(bank.active !== false && (v.kind !== "Transfer" || destination?.active !== false), "Inactive payment accounts cannot be used for new vouchers.");
     if (v.status === "posted") {
-      for (const target of [bank!, ...(v.kind === "Transfer" ? [destination!] : [])]) {
+      for (const target of [bank, ...(v.kind === "Transfer" && destination ? [destination] : [])]) {
         check(!target.openingDate || v.date >= target.openingDate, "Voucher date cannot precede the bank opening balance date.");
       }
-      if (v.ledgerAccountId && (!old || old.status !== "posted")) check(v.ledgerAccountId === (bank!.ledgerAccountId || sharedBankLedger(s)?.id), "Voucher ledger must match its bank account.");
-      if (v.toLedgerAccountId && v.kind === "Transfer" && (!old || old.status !== "posted")) check(v.toLedgerAccountId === (destination!.ledgerAccountId || sharedBankLedger(s)?.id), "Destination ledger must match its bank account.");
-      check(!!sharedBankLedger(s) || !!bank!.ledgerAccountId, "Create or classify the shared Bank account under Assets before posting.");
+      if (v.ledgerAccountId && (!old || old.status !== "posted")) check(v.ledgerAccountId === (bank.ledgerAccountId || sharedBankLedger(s)?.id), "Voucher ledger must match its bank account.");
+      if (v.toLedgerAccountId && v.kind === "Transfer" && (!old || old.status !== "posted")) check(v.toLedgerAccountId === (destination?.ledgerAccountId || sharedBankLedger(s)?.id), "Destination ledger must match its bank account.");
+      check(!!sharedBankLedger(s) || !!bank.ledgerAccountId, "Create or classify the shared Bank account under Assets before posting.");
       for (const line of bankVoucherLines(s, v)) {
         const account = chart.find(a => a.id === line.accountId);
-        check(!!account && account.type !== "Unclassified" && !chart.some(a => a.parentId === account.id), "Post to classified subaccounts.");
-        check(!account!.openingDate || v.date >= account!.openingDate, "Voucher date cannot precede the opening balance date.");
+        check(account && account.type !== "Unclassified" && !chart.some(a => a.parentId === account.id), "Post to classified subaccounts.");
+        check(!account.openingDate || v.date >= account.openingDate, "Voucher date cannot precede the opening balance date.");
       }
       check(typeof v.postedAt === "string" && Number.isFinite(Date.parse(v.postedAt)), "Missing posting time.");
     } else check(v.postedAt === undefined, "Draft vouchers cannot have a posting time.");
@@ -84,18 +84,18 @@ export function validateBanks(s: Store, before?: Store) {
   if (before) {
     for (const old of before.bankVouchers || []) {
       const next = s.bankVouchers?.find(v => v.id === old.id);
-      check(!!next, "Bank vouchers cannot be deleted.");
-      check(next!.number === old.number && next!.createdAt === old.createdAt, "Voucher identity cannot change.");
+      check(next, "Bank vouchers cannot be deleted.");
+      check(next.number === old.number && next.createdAt === old.createdAt, "Voucher identity cannot change.");
       if (old.status === "posted") check(JSON.stringify(next) === JSON.stringify(old), "Posted bank vouchers are locked.");
     }
     for (const old of before.financialAccounts || []) {
       const next = banks.find(a => a.id === old.id);
-      check(!!next && next.name === old.name && next.type === old.type, "Keep historical payment accounts; deactivate them instead of removing or renaming them.");
+      check(next && next.name === old.name && next.type === old.type, "Keep historical payment accounts; deactivate them instead of removing or renaming them.");
       const used = (before.bankVouchers || []).some(v => v.status === "posted" && (v.accountId === old.id || v.toAccountId === old.id)) ||
         (before.journals || []).some(v => v.status === "posted" && v.lines.some(l => l.accountId === old.ledgerAccountId));
-      if (used) check(next!.ledgerAccountId === old.ledgerAccountId, "The ledger link is locked after posting.");
-      check(next!.createdAt === old.createdAt, "Bank creation time is immutable.");
-      check(next!.openingBalance === old.openingBalance && next!.openingDate === old.openingDate, "Bank opening balances are locked after account creation; use a dated voucher to adjust balances.");
+      if (used) check(next.ledgerAccountId === old.ledgerAccountId, "The ledger link is locked after posting.");
+      check(next.createdAt === old.createdAt, "Bank creation time is immutable.");
+      check(next.openingBalance === old.openingBalance && next.openingDate === old.openingDate, "Bank opening balances are locked after account creation; use a dated voucher to adjust balances.");
     }
     const usedAccounts = new Set((before.bankVouchers || []).filter(v => v.status === "posted").flatMap(v => bankVoucherLines(before, v).map(l => l.accountId)));
     for (const id of usedAccounts) {
@@ -130,7 +130,7 @@ export function saveBankVoucher(s: Store, voucher: BankVoucher, post = false): S
   const previous = s.bankVouchers?.find(v => v.id === voucher.id);
   check(!previous || previous.status === "draft", "Posted bank vouchers cannot be edited.");
   const saved = { ...voucher, ledgerAccountId: voucher.ledgerAccountId || s.financialAccounts?.find(a => a.id === voucher.accountId)?.ledgerAccountId || sharedBankLedger(s)?.id, toLedgerAccountId: voucher.kind === "Transfer" ? voucher.toLedgerAccountId || s.financialAccounts?.find(a => a.id === voucher.toAccountId)?.ledgerAccountId || sharedBankLedger(s)?.id : undefined, number: previous?.number || nextBankVoucherNumber(s), createdAt: previous?.createdAt || Date.now(), status: post ? "posted" as const : "draft" as const, postedAt: post ? new Date().toISOString() : undefined };
-  const next = { ...s, bankVouchers: previous ? s.bankVouchers!.map(v => v.id === saved.id ? saved : v) : [...(s.bankVouchers || []), saved] };
+  const next = { ...s, bankVouchers: previous ? (s.bankVouchers || []).map(v => v.id === saved.id ? saved : v) : [...(s.bankVouchers || []), saved] };
   validateBanks(next, s);
   return next;
 }

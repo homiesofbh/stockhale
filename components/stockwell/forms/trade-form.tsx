@@ -35,17 +35,6 @@ import { useEffect, useState, type FormEvent } from "react";
 import { uploadAndSaveAttachment } from "@/lib/stockwell/attachment-client";
 import { useServerCollection } from "@/lib/stockwell/use-server-collection";
 import { useRecoverableState } from "../ui-state-recovery";
-const searchableContactText = (contact: Contact) => {
-  const text = [contact.name, contact.company, contact.phone, contact.mobile, contact.email]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-  const digits = [contact.phone, contact.mobile]
-    .filter(Boolean)
-    .join(" ")
-    .replace(/\D/g, "");
-  return { text, digits };
-};
 type Props = {
   submit: (e: FormEvent<HTMLFormElement>, fn: (data: FormData) => void | Promise<void>) => void;
   saving: boolean;
@@ -127,7 +116,7 @@ export function TradeForm({
   const [productUnit, setProductUnit] = useRecoverableState("form.trade.product-unit", "");
   const [savingProduct, setSavingProduct] = useState(false);
   const [workingStore, setWorkingStore] = useState(s);
-  const contactPage = useServerCollection<any>({ collection: modal === "Purchase" ? "suppliers" : "customers", module: modal === "Purchase" ? "Suppliers" : "Customers", query: contactQuery, pageSize: 12 });
+  const contactPage = useServerCollection<Contact>({ collection: modal === "Purchase" ? "suppliers" : "customers", module: modal === "Purchase" ? "Suppliers" : "Customers", query: contactQuery, pageSize: 12 });
   useEffect(() => { setWorkingStore(current => current.products.length > s.products.length ? current : s); }, [s]);
   const [addingProduct, setAddingProduct] = useRecoverableState("form.trade.adding-product", false);
   const [productError, setProductError] = useState("");

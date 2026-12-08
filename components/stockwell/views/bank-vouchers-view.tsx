@@ -9,7 +9,18 @@ import { Badge, Field, Modal, ServerPagination, SortableHeader, Table, type Tabl
 import { BankVoucherForm } from "@/components/stockwell/forms/bank-voucher-form";
 import { useServerCollection } from "@/lib/stockwell/use-server-collection";
 import { useRecoverableState } from "../ui-state-recovery";
-export function BankVouchersView({ s, matches, inRange, commit, actor, query = "", from = "", to = "" }: { actor: Actor; s: Store; matches: (...values: unknown[]) => boolean; inRange: (date: string) => boolean; commit: (s: Store, message: string) => void; query?: string; from?: string; to?: string }) {
+type FinancialAccountSnapshot = {
+  id: string;
+  name: string;
+  type: string;
+  displayOpeningDate?: string;
+  snapshotOpening: number;
+  snapshotReceipts: number;
+  snapshotPayments: number;
+  snapshotClosing: number;
+  snapshotStatus: string;
+};
+export function BankVouchersView({ s, commit, actor, query = "", from = "", to = "" }: { actor: Actor; s: Store; matches?: (...values: unknown[]) => boolean; inRange?: (date: string) => boolean; commit: (s: Store, message: string) => void; query?: string; from?: string; to?: string }) {
   const [balanceQuery, setBalanceQuery] = useRecoverableState("bank-vouchers.balance-query", "");
   const [reversing, setReversing] = useRecoverableState("bank-vouchers.reversing", "");
   const [editor, setEditor] = useRecoverableState<BankVoucher | "new" | null>("bank-vouchers.editor", null);
@@ -28,7 +39,7 @@ export function BankVouchersView({ s, matches, inRange, commit, actor, query = "
     else setDetails(target);
   }, [query, s.bankVouchers]);
   const unassignedPage = useServerCollection<FinancialRow>({ collection: "financialTransactions", query: balanceQuery, to: through, bankOnly: true, pageSize: 25 });
-  const bankAccountsPage = useServerCollection<any>({ collection: "financialAccounts", query: balanceQuery, snapshotDate: through, sortBy: bankSort?.column, sortDirection: bankSort?.direction, pageSize: 25 });
+  const bankAccountsPage = useServerCollection<FinancialAccountSnapshot>({ collection: "financialAccounts", query: balanceQuery, snapshotDate: through, sortBy: bankSort?.column, sortDirection: bankSort?.direction, pageSize: 25 });
   const unassigned = unassignedPage.aggregates?.unassignedBank || 0;
   const filteredBanks = bankAccountsPage.records;
   return <>

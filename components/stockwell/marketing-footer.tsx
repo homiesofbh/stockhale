@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
+import { CONTACT_LINKS, ROUTES } from "@/lib/config/routes";
 
 export function MarketingFooter() {
   return (
@@ -12,7 +13,7 @@ export function MarketingFooter() {
             <br />
             A better day at work.
           </h2>
-          <Link className="marketing-cta" href="/sign-up">
+          <Link className="marketing-cta" href={ROUTES.signUp}>
             Create your workspace <ArrowUpRight size={18} aria-hidden="true" />
           </Link>
         </div>
@@ -20,7 +21,7 @@ export function MarketingFooter() {
 
       <div className="footer-main">
         <div className="footer-brand-col">
-          <Link className="brand marketing-brand" href="/">
+          <Link className="brand marketing-brand" href={ROUTES.home}>
             <span className="brand-mark">
               <span>S</span>
             </span>
@@ -38,30 +39,30 @@ export function MarketingFooter() {
         <nav className="footer-links" aria-label="Footer">
           <div>
             <b>Explore</b>
-            <Link href="/#features">Platform</Link>
-            <Link href="/inventory-management">Retail inventory</Link>
-            <Link href="/billing-inventory">Billing + stock</Link>
-            <Link href="/customer-supplier-accounts">Customer + supplier accounts</Link>
-            <Link href="/daily-cash-closing">Daily cash closing</Link>
-            <Link href="/#who-its-for">Who it’s for</Link>
+            <Link href={ROUTES.featuresAnchor}>Platform</Link>
+            <Link href={ROUTES.inventoryManagement}>Retail inventory</Link>
+            <Link href={ROUTES.billingInventory}>Billing + stock</Link>
+            <Link href={ROUTES.customerSupplierAccounts}>Customer + supplier accounts</Link>
+            <Link href={ROUTES.dailyCashClosing}>Daily cash closing</Link>
+            <Link href={ROUTES.whoItsForAnchor}>Who it’s for</Link>
           </div>
           <div>
             <b>Get started</b>
-            <Link href="/how-to-use">How to use</Link>
-            <Link href="/guides">Retail guides</Link>
-            <Link href="/templates">Templates</Link>
-            <Link href="/pricing">Pricing</Link>
-            <Link href="/sign-up">
+            <Link href={ROUTES.howToUse}>How to use</Link>
+            <Link href={ROUTES.guides}>Retail guides</Link>
+            <Link href={ROUTES.templates}>Templates</Link>
+            <Link href={ROUTES.pricing}>Pricing</Link>
+            <Link href={ROUTES.signUp}>
               Create an account <ArrowUpRight size={13} aria-hidden="true" />
             </Link>
-            <Link href="/sign-in">Log in</Link>
+            <Link href={ROUTES.signIn}>Log in</Link>
           </div>
           <div>
             <b>Company</b>
-            <Link href="/about-us">About us</Link>
-            <Link href="/contact-us">Contact</Link>
-            <Link href="/privacy-policy">Privacy policy</Link>
-            <Link href="/terms-and-conditions">Terms &amp; conditions</Link>
+            <Link href={ROUTES.aboutUs}>About us</Link>
+            <Link href={ROUTES.contactUs}>Contact</Link>
+            <Link href={ROUTES.privacyPolicy}>Privacy policy</Link>
+            <Link href={ROUTES.termsAndConditions}>Terms &amp; conditions</Link>
           </div>
         </nav>
       </div>
@@ -70,7 +71,7 @@ export function MarketingFooter() {
         <span>© {new Date().getFullYear()} StockHale. All rights reserved.</span>
         <a
           className="bridge-homies-credit"
-          href="https://bridgehomies.com"
+          href={CONTACT_LINKS.bridgeHomies}
           target="_blank"
           rel="noopener noreferrer"
         >

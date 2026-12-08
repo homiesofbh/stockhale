@@ -1,5 +1,4 @@
 "use client";
-import { CheckCircle2, Download, FileSpreadsheet, Clock3 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { readRecoveryFile, type RecoveryBackup } from "@/lib/stockwell/recovery";
 import type { Change } from "@/lib/stockwell/workspace";
@@ -8,7 +7,12 @@ import type { Audit } from "@/lib/stockwell/workspace";
 import { BACKUP_REMINDER, backupDue, backupKey, completeBackup, downloadRecovery, downloadBackup, downloadCompleteBackup, readCompleteBackupArchive, restoreBackupAttachments } from "@/lib/stockwell/backup";
 import { Modal } from "./ui";
 
-export function WorkspaceBackup({ cache, settings, action, audit = cache.workspace.audit }: { cache: Cache; settings: boolean; action: (body: unknown) => Promise<any>; audit?: Audit[] }) {
+type WorkspaceBackupActionResult = {
+  backup?: RecoveryBackup;
+  invite?: string;
+};
+
+export function WorkspaceBackup({ cache, settings, action, audit = cache.workspace.audit }: { cache: Cache; settings: boolean; action: (body: unknown) => Promise<WorkspaceBackupActionResult>; audit?: Audit[] }) {
   const [restore, setRestore] = useState<RecoveryBackup | null>(null);
   const [restoreFiles, setRestoreFiles] = useState<Map<string, Uint8Array>>(new Map());
   const [confirmation, setConfirmation] = useState(""), [reason, setReason] = useState("");
@@ -80,8 +84,8 @@ export function WorkspaceBackup({ cache, settings, action, audit = cache.workspa
         <label className="field"><span>Type workspace name: {cache.workspace.name}</span><input value={confirmation} onChange={e => setConfirmation(e.target.value)} required /></label><label className="field"><span>Restore reason</span><textarea value={reason} onChange={e => setReason(e.target.value)} maxLength={2000} required /></label><button className="primary" disabled={busy || !!cache.queue.length || confirmation !== cache.workspace.name || !reason.trim()}>Restore reviewed backup</button>
       </form>}
       {error && <p className="form-error" role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
-      <h3 >Pre-restore recovery points</h3><button className="secondary mt-2" disabled={busy} onClick={async () => { setBusy(true); try { const data = await action({ action: "backup" }); setPoints(data.backup.audit.filter((a: any) => a.action === "Pre-restore safety snapshot")); } catch (e) { setError(e instanceof Error ? e.message : "Could not load recovery points."); } finally { setBusy(false); } }}>Load all recovery points</button>
-      {points.map(point => <div key={point.id}><span>{point.receivedAt}</span><button className="link" disabled={busy} onClick={async () => { setBusy(true); try { const data = await action({ action: "backup-recovery", eventId: point.id }); downloadRecovery(data.backup); } catch (e) { setError(e instanceof Error ? e.message : "Could not export recovery point."); } finally { setBusy(false); } }}>Download recovery point</button></div>)}
+      <h3>Pre-restore recovery points</h3><button className="secondary mt-2" disabled={busy} onClick={async () => { setBusy(true); try { const data = await action({ action: "backup" }); setPoints((data.backup?.audit || []).filter((a) => a.action === "Pre-restore safety snapshot")); } catch (e) { setError(e instanceof Error ? e.message : "Could not load recovery points."); } finally { setBusy(false); } }}>Load all recovery points</button>
+      {points.map(point => <div key={point.id}><span>{point.receivedAt}</span><button className="link" disabled={busy} onClick={async () => { setBusy(true); try { const data = await action({ action: "backup-recovery", eventId: point.id }); if (data.backup) downloadRecovery(data.backup); } catch (e) { setError(e instanceof Error ? e.message : "Could not export recovery point."); } finally { setBusy(false); } }}>Download recovery point</button></div>)}
     </section>}
     <section className="panel"><h2>Review late offline expenses</h2><p>Staff can export a preserved pending-change file. Review its first expense change and approve it only when its revision matches current records.</p><input type="file" accept=".json" disabled={busy} onChange={async e => { setPending(null); const file = e.target.files?.[0]; if (!file) return; try { const data = JSON.parse(await file.text()); if (data.workspace?.id !== cache.workspace.id || data.queue?.[0]?.module !== "Expenses") throw new Error("Choose a pending expense file for this workspace."); setPending({ change: data.queue[0], revision: data.revision }); } catch (err) { setError(err instanceof Error ? err.message : "Invalid pending-change file."); } }} />
       {pending && <form onSubmit={async e => { e.preventDefault(); setBusy(true); setError(""); try { await action({ action: "approve-offline-expense", revision: pending.revision, change: pending.change, reason: approvalReason }); setPending(null); setNotice("Offline expense approved. Staff can retry sync to acknowledge the preserved change."); } catch (err) { setError(err instanceof Error ? err.message : "Approval failed."); } finally { setBusy(false); } }}><p>Original actor {pending.change.actorId} · created {pending.change.occurredAt} · revision {pending.revision}</p><pre className="audit-details">{JSON.stringify(pending.change.store.expenses.filter(e => !cache.workspace.store.expenses.some(old => old.id === e.id)), null, 2)}</pre><label className="field"><span>Approval reason</span><textarea value={approvalReason} onChange={e => setApprovalReason(e.target.value)} required maxLength={2000} /></label><button className="primary" disabled={busy || pending.revision !== cache.revision || !approvalReason.trim()}>Approve reviewed expense</button></form>}

@@ -15,7 +15,7 @@ export type JournalVoucher = {
   postedAt?: string;
   lines: JournalLine[];
 };
-const check = (ok: boolean, message: string) => { if (!ok) throw new Error(message); };
+function check(ok: unknown, message: string): asserts ok { if (!ok) throw new Error(message); }
 const cents = (amount: number) => Math.round(amount * 100);
 const validAmount = (amount: number) => Number.isFinite(amount) && amount >= 0 && Number.isSafeInteger(cents(amount)) && round(amount) === amount;
 export function journalTotals(lines: JournalLine[]) {
@@ -46,7 +46,7 @@ export function validateJournals(s: Store, before?: Store) {
     for (const line of voucher.lines) {
       check(typeof line.id === "string" && !!line.id && !lineIds.has(line.id), "Journal line IDs must be unique."); lineIds.add(line.id);
       const account = accounts.find(a => a.id === line.accountId);
-      check(!!account, "Select an existing account for every journal line.");
+      check(account, "Select an existing account for every journal line.");
       if (line.financialAccountId !== undefined) {
         const bank = s.financialAccounts?.find(a => a.id === line.financialAccountId);
         check(typeof line.financialAccountId === "string" && !!bank && bank.ledgerAccountId === line.accountId, "Invalid bank sub-ledger reference.");
@@ -55,9 +55,9 @@ export function validateJournals(s: Store, before?: Store) {
       check(typeof line.description === "string" && line.description.length <= 500, "Line description is too long.");
       if (voucher.status === "posted") {
         check(line.debit > 0 || line.credit > 0, "Every posted line must have an amount.");
-        check(account!.type !== "Unclassified", "Classify every account before posting a journal.");
-        check(!accounts.some(a => a.parentId === account!.id), "Post to a subaccount rather than its parent account.");
-        check(!account!.openingDate || voucher.date >= account!.openingDate, "Journal date cannot precede the account opening date.");
+        check(account.type !== "Unclassified", "Classify every account before posting a journal.");
+        check(!accounts.some(a => a.parentId === account.id), "Post to a subaccount rather than its parent account.");
+        check(!account.openingDate || voucher.date >= account.openingDate, "Journal date cannot precede the account opening date.");
       }
     }
     const totals = journalTotals(voucher.lines);
@@ -70,8 +70,8 @@ export function validateJournals(s: Store, before?: Store) {
   if (before) {
     for (const previous of before.journals || []) {
       const next = s.journals?.find(v => v.id === previous.id);
-      check(!!next, "Journal vouchers cannot be deleted.");
-      check(next!.number === previous.number && next!.createdAt === previous.createdAt, "Journal identity cannot be changed.");
+      check(next, "Journal vouchers cannot be deleted.");
+      check(next.number === previous.number && next.createdAt === previous.createdAt, "Journal identity cannot be changed.");
       if (previous.status === "posted") check(JSON.stringify(next) === JSON.stringify(previous), "Posted journals are locked. Use a correction voucher.");
     }
     for (const oldAccount of chartAccounts(before)) {
@@ -94,7 +94,7 @@ export function saveJournal(s: Store, voucher: JournalVoucher, post = false): St
     }), number: previous?.number || nextJournalNumber(s), createdAt: previous?.createdAt || Date.now(),
     status: post ? "posted" : "draft", postedAt: post ? new Date().toISOString() : undefined,
   };
-  const next = { ...s, journals: previous ? s.journals!.map(v => v.id === journal.id ? journal : v) : [...(s.journals || []), journal] };
+  const next = { ...s, journals: previous ? (s.journals || []).map(v => v.id === journal.id ? journal : v) : [...(s.journals || []), journal] };
   validateJournals(next, s);
   validateBanks(next, s);
   return next;

@@ -11,7 +11,7 @@ import {
   type DailyClose,
 } from "@/lib/stockwell/operations";
 import { bankStatement, nextBankVoucherNumber } from "@/lib/stockwell/bank-vouchers";
-import { money, profit, round, today, uid, type Store } from "@/lib/stockwell/model";
+import { money, profit, round, today, uid, type ProductionRun, type Store } from "@/lib/stockwell/model";
 import { Badge, Field, InfoTip, Table } from "../ui";
 import { useServerCollection } from "@/lib/stockwell/use-server-collection";
 import { useRecoverableState } from "../ui-state-recovery";
@@ -48,7 +48,7 @@ export function DailyClosingView({
   const [depositOpen, setDepositOpen] = useRecoverableState("closing.deposit-open", false);
   const [closingStatus, setClosingStatus] = useRecoverableState("closing.status", "All");
   const closeHistory = useServerCollection<DailyClose>({ collection: "dailyCloses", query, status: closingStatus, pageSize: 20 });
-  const productionPage = useServerCollection<any>({ collection: "productionRuns", from: date, to: date, pageSize: 15 });
+  const productionPage = useServerCollection<ProductionRun>({ collection: "productionRuns", from: date, to: date, pageSize: 15 });
   useEffect(() => {
     const target = (s.dailyCloses || []).find(item => item.id === query);
     if (target) setDate(target.date);
@@ -158,7 +158,7 @@ export function DailyClosingView({
         </div>
       </div>
 
-      {(s.recipes.length > 0 || productionPage.count > 0) && <section className="card production-close-summary"><div className="section-head"><div><h3>Production activity</h3><p>Inventory value transferred through manufacturing; this does not change drawer cash.</p></div><Badge>{productionPage.count} run{productionPage.count === 1 ? "" : "s"} today</Badge></div>{productionRuns.length ? <Table headers={["Reference", "Recipe", "Finished goods", "Materials used", "Material cost"]} rows={productionRuns.map((run: any) => [run.reference, run.recipeName, `${run.outputQuantity} ${productUnit(run.outputProductId)} · ${productName(run.outputProductId)}`, run.ingredients.map((item: any) => `${item.quantity} ${productUnit(item.productId)} ${productName(item.productId)}`).join(" · "), money(run.materialCost)])} /> : <p className="form-hint">No production recorded for this date.</p>}<ServerPagination page={productionPage.page} pageCount={productionPage.pageCount} count={productionPage.count} pageSize={productionPage.pageSize} setPage={productionPage.setPage} /></section>}
+      {(s.recipes.length > 0 || productionPage.count > 0) && <section className="card production-close-summary"><div className="section-head"><div><h3>Production activity</h3><p>Inventory value transferred through manufacturing; this does not change drawer cash.</p></div><Badge>{productionPage.count} run{productionPage.count === 1 ? "" : "s"} today</Badge></div>{productionRuns.length ? <Table headers={["Reference", "Recipe", "Finished goods", "Materials used", "Material cost"]} rows={productionRuns.map((run) => [run.reference, run.recipeName, `${run.outputQuantity} ${productUnit(run.outputProductId)} · ${productName(run.outputProductId)}`, run.ingredients.map((item) => `${item.quantity} ${productUnit(item.productId)} ${productName(item.productId)}`).join(" · "), money(run.materialCost)])} /> : <p className="form-hint">No production recorded for this date.</p>}<ServerPagination page={productionPage.page} pageCount={productionPage.pageCount} count={productionPage.count} pageSize={productionPage.pageSize} setPage={productionPage.setPage} /></section>}
 
       <div className="closing-profit-heading">
         <h3>Recorded profit summary</h3>
@@ -359,7 +359,10 @@ export function DailyClosingView({
 
       {closeHistory.records
         .filter((c) => !!c.summary)
-        .map((c) => (
+        .map((c) => {
+          const summary = c.summary;
+          if (!summary) return null;
+          return (
           <details className="daily-close-form" key={c.id} open={!!query && c.id === query}>
             <summary>
               <time dateTime={c.date}>{formatClosingDate(c.date)}</time> · saved closing summary ({c.status})
@@ -378,28 +381,29 @@ export function DailyClosingView({
               ]}
               rows={[
                 [
-                  money(c.summary!.sales),
-                  money(c.summary!.purchases),
-                  money(c.summary!.expenses),
-                  c.summary!.production?.runs || 0,
-                  money(c.summary!.production?.materialCost || 0),
-                  money(c.summary!.openingCash),
-                  money(c.summary!.cashReceipts),
-                  money(c.summary!.cashPayments),
-                  money(c.summary!.bankClosing),
+                  money(summary.sales),
+                  money(summary.purchases),
+                  money(summary.expenses),
+                  summary.production?.runs || 0,
+                  money(summary.production?.materialCost || 0),
+                  money(summary.openingCash),
+                  money(summary.cashReceipts),
+                  money(summary.cashPayments),
+                  money(summary.bankClosing),
                 ],
               ]}
             />
-            {!!c.summary!.production && <Table headers={["Production input / output", "Quantity", "Inventory value"]} rows={[...c.summary!.production.ingredients.map(item => [`Material · ${productName(item.productId)}`, -item.quantity, money(-item.cost)]), ...c.summary!.production.outputs.map(item => [`Finished · ${productName(item.productId)}`, item.quantity, money(item.value)])]} />}
+            {!!summary.production && <Table headers={["Production input / output", "Quantity", "Inventory value"]} rows={[...summary.production.ingredients.map(item => [`Material · ${productName(item.productId)}`, -item.quantity, money(-item.cost)]), ...summary.production.outputs.map(item => [`Finished · ${productName(item.productId)}`, item.quantity, money(item.value)])]} />}
             <Table
               headers={["Bank / wallet", "Saved closing balance"]}
-              rows={c.summary!.bankBalances.map((a) => [
+              rows={summary.bankBalances.map((a) => [
                 a.name,
                 money(a.closing),
               ])}
             />
           </details>
-        ))}
+          );
+        })}
 
       {depositOpen && <Modal title="Deposit drawer cash" close={() => setDepositOpen(false)}><BankVoucherForm s={s} depositOnly voucher={{ id: uid(), number: nextBankVoucherNumber(s), date, kind: "Receipt", accountId: "", toAccountId: "", counterAccountId: "", amount: 0, reference: "Cash deposit", notes: "Drawer cash deposited to bank", status: "draft", createdAt: Date.now() }} commit={(next, message) => { commit(next, message); setDepositOpen(false); }} /></Modal>}
       {reopening && (

@@ -1,22 +1,28 @@
 import { chartAccounts } from "./accounts";
-import { balance, emptyStore, isPosted, isSettledPayment, recordPayment, recordReturn, recordTrade, returnNotesWithNumbers, saveContact, round, roundQty, stock, today, total, validateTradeQuantity, type Store, type Trade } from "./model";
-import { bankVoucherLines } from "./bank-vouchers";
+import { balance, emptyStore, isPosted, isSettledPayment, recordPayment, recordReturn, recordTrade, returnNotesWithNumbers, saveContact, round, roundQty, stock, today, total, validateTradeQuantity, type Store } from "./model";
+import { bankVoucherLines, type BankVoucher } from "./bank-vouchers";
+import type { JournalLine, JournalVoucher } from "./journals";
 import { productionMovements, validateRecipe } from "./production";
-import { cashChequeSettlement, cashStatement, cashFlow, changeCheque, check, closeDay, correctTrade, deletePaidPurchase, linkLegacyWalkIn, expenseDateAllowed, tradeDateAllowed, previousDate, requireOpenDate, validDate, type Actor } from "./operations";
+import { cashChequeSettlement, changeCheque, check, closeDay, correctTrade, deletePaidPurchase, linkLegacyWalkIn, expenseDateAllowed, tradeDateAllowed, previousDate, requireOpenDate, validDate, type Actor } from "./operations";
 export type ValidationContext = { actor: Actor; occurredAt: string; receivedAt?: string; allowLateExpense?: boolean; workspaceId?: string };
-const clean = (value: any): any => Array.isArray(value) ? value.map(clean) : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().filter(k => value[k] !== undefined).map(k => [k, clean(value[k])])) : value;
+const clean = (value: unknown): unknown => Array.isArray(value) ? value.map(clean) : value && typeof value === "object" ? Object.fromEntries(Object.keys(value as Record<string, unknown>).sort().filter(k => (value as Record<string, unknown>)[k] !== undefined).map(k => [k, clean((value as Record<string, unknown>)[k])])) : value;
 export const same = (a: unknown, b: unknown) => JSON.stringify(clean(a)) === JSON.stringify(clean(b));
-const without = (value: any, keys: string[]) => Object.fromEntries(Object.entries(value).filter(([k]) => !keys.includes(k)));
+const without = (value: object | undefined, keys: string[]) => value ? Object.fromEntries(Object.entries(value).filter(([k]) => !keys.includes(k))) : {};
 const additions = <T extends { id: string }>(before: T[], after: T[]) => { const ids = new Set(before.map(b => b.id)); return after.filter(a => !ids.has(a.id)); };
 function immutable<T extends { id: string }>(before: T[], after: T[], label: string) { const next = new Map(after.map(record => [record.id, record])); for (const old of before) check(next.has(old.id) && same(old, next.get(old.id)), `${label} cannot be changed or deleted.`); }
 const movementKey = (m: Store["movements"][number]) => JSON.stringify(clean(without(m, ["id", "createdAt"])));
+const hasControlChars = (value: string) => Array.from(value).some(ch => { const code = ch.charCodeAt(0); return code <= 0x1f || code === 0x7f; });
 export function validateStore(s: Store, before?: Store) {
   check(!!s && s.version === 1, "Unsupported store version.");
-  for (const key of Object.keys(emptyStore())) if (key !== "version") check(Array.isArray((s as any)[key]), `Invalid collection: ${key}.`);
+  for (const key of Object.keys(emptyStore())) if (key !== "version") check(Array.isArray(Reflect.get(s, key)), `Invalid collection: ${key}.`);
   for (const [key, value] of Object.entries(s)) {
     if (!Array.isArray(value) || ["heads", "categories", "expenseCategories", "units"].includes(key)) continue;
     const ids = new Set<string>();
-    for (const record of value as any[]) { check(!!record && typeof record.id === "string" && !!record.id && !ids.has(record.id), `Invalid or duplicate ID in ${key}.`); ids.add(record.id); }
+    for (const record of value as unknown[]) {
+      const id = record && typeof record === "object" ? Reflect.get(record, "id") : undefined;
+      check(typeof id === "string" && !!id && !ids.has(id), `Invalid or duplicate ID in ${key}.`);
+      ids.add(id);
+    }
   }
   const productIds = new Set(s.products.map(p => p.id));
   const customerIds = new Set(s.customers.map(c => c.id));
@@ -56,7 +62,7 @@ export function validateStore(s: Store, before?: Store) {
     check(!product.variantOf || (product.variantOf !== product.id && productIds.has(product.variantOf)), "Select a valid parent product for this variant.");
     check(!skuOwners.has(sku), "This SKU is already in use.");
     check(!barcode || !barcodeOwners.has(barcode), "This barcode is already assigned to a product.");
-    check(!/[\x00-\x1f\x7f]/.test(barcode), "Barcode must not contain control characters.");
+    check(!hasControlChars(barcode), "Barcode must not contain control characters.");
     check([product.cost, product.price, product.low].every(value => Number.isFinite(value) && value >= 0), "Prices and thresholds must be non-negative numbers.");
     skuOwners.set(sku, product.id);
     if (barcode) barcodeOwners.set(barcode, product.id);
@@ -64,8 +70,8 @@ export function validateStore(s: Store, before?: Store) {
     barcodeByProduct.set(product.id, barcodeKey);
   }
   for (const product of s.products) {
-    const sku = skuByProduct.get(product.id)!;
-    const barcode = barcodeByProduct.get(product.id)!;
+    const sku = skuByProduct.get(product.id) || "";
+    const barcode = barcodeByProduct.get(product.id) || "";
     check(!barcode || !skuOwners.has(barcode) || skuOwners.get(barcode) === product.id, "A barcode cannot match another product's SKU.");
     const otherBarcodeOwner = barcodeOwners.get(sku);
     check(!otherBarcodeOwner || otherBarcodeOwner === product.id, "A barcode cannot match another product's SKU.");
@@ -125,7 +131,7 @@ export function validateStore(s: Store, before?: Store) {
         check(p.amount > 0 && p.notes.startsWith("Return credit held as advance from ") && s.payments.some(source =>
           source.method === "Credit adjustment" && source.amount === -p.amount && source.kind === p.kind && source.contactId === p.contactId &&
           source.date === p.date && !!source.tradeId && source.notes.startsWith("Return credit transferred to advance for ") &&
-          !!tradeById.get(source.tradeId) && tradeById.get(source.tradeId)!.contactId === p.contactId,
+          tradeById.get(source.tradeId)?.contactId === p.contactId,
         ), "A return-credit advance must be paired with its linked credit transfer.");
       } else {
         check(p.method === "Cash" || p.method === "Bank" || p.method === "Cheque" || !!s.financialAccounts?.some(account => account.name === p.method), "Invalid advance payment method.");
@@ -298,7 +304,7 @@ export function validateOperations(before: Store, after: Store, module: string, 
         const keyParts = item.key.split("/");
         return item.status === "pending" && item.key === `pending/${item.id}` || item.status === "uploaded" && keyParts.length === 4 && (!context.workspaceId || keyParts[0] === context.workspaceId) && keyParts[1] === "expense" && keyParts[2] === old.id;
       });
-      check(actor.role === "owner" && next!.createdAt === old.createdAt && next!.createdBy === old.createdBy && next!.createdByName === old.createdByName && same(oldDetails, nextDetails) && validAttachmentChanges, "Only the owner can correct an expense. Attachments must keep their identity and workspace link, and pending files may only transition to uploaded.");
+      check(next && actor.role === "owner" && next.createdAt === old.createdAt && next.createdBy === old.createdBy && next.createdByName === old.createdByName && same(oldDetails, nextDetails) && validAttachmentChanges, "Only the owner can correct an expense. Attachments must keep their identity and workspace link, and pending files may only transition to uploaded.");
     }
   }
   const afterProducts = new Map(after.products.map(product => [product.id, product]));
@@ -328,8 +334,8 @@ export function validateOperations(before: Store, after: Store, module: string, 
       financialAccountId: settlement.financialAccountId, refundPaymentId: settlement.refundPaymentId, advancePaymentId: settlement.advancePaymentId,
     } : undefined);
     if (correction.kind === "Purchase") expectedProducts = replay.products;
-    const computed = replay.corrections!.at(-1)!;
-    check(same(computed.after, correction.after), "Invalid corrected bill.");
+    const computed = replay.corrections?.at(-1);
+    check(computed && same(computed.after, correction.after), "Invalid corrected bill.");
     check(same(computed.settlement, correction.settlement), "Invalid paid-bill reversal settlement.");
     expectedMovements.push(...replay.movements.slice(before.movements.length));
   }
@@ -367,16 +373,17 @@ export function validateOperations(before: Store, after: Store, module: string, 
       check(run.date === today(new Date(context.occurredAt)), "Production runs must use the business date when they are recorded so stock and material costs stay consistent.");
       requireOpenDate(before, run.date);
       const recipe = (after.recipes || []).find(candidate => candidate.id === run.recipeId);
-      check(!!recipe && run.actorId === actor.id && run.actorName === (actor.name || "") && validDate(run.date) && Number.isInteger(run.batches) && run.batches > 0, "Production run must match a saved recipe and the signed-in operator.");
-      const expectedIngredients = recipe!.ingredients.map(item => ({ productId: item.productId, quantity: item.quantity * run.batches, unitCost: expectedProducts.find(product => product.id === item.productId)?.cost }));
+      check(recipe && run.actorId === actor.id && run.actorName === (actor.name || "") && validDate(run.date) && Number.isInteger(run.batches) && run.batches > 0, "Production run must match a saved recipe and the signed-in operator.");
+      const expectedIngredients = recipe.ingredients.map(item => ({ productId: item.productId, quantity: item.quantity * run.batches, unitCost: expectedProducts.find(product => product.id === item.productId)?.cost }));
       const materialCost = round(expectedIngredients.reduce((sum, item) => sum + item.quantity * (item.unitCost || 0), 0));
-      const outputQuantity = recipe!.outputQuantity * run.batches;
+      const outputQuantity = recipe.outputQuantity * run.batches;
       const outputUnitCost = round(materialCost / outputQuantity);
-      check(run.recipeName === recipe!.name && run.outputProductId === recipe!.outputProductId && run.outputQuantity === outputQuantity && same(run.ingredients, expectedIngredients) && run.materialCost === materialCost && run.outputUnitCost === outputUnitCost, "Production run does not match the saved recipe and current raw material costs.");
+      check(run.recipeName === recipe.name && run.outputProductId === recipe.outputProductId && run.outputQuantity === outputQuantity && same(run.ingredients, expectedIngredients) && run.materialCost === materialCost && run.outputUnitCost === outputUnitCost, "Production run does not match the saved recipe and current raw material costs.");
       for (const ingredient of run.ingredients) check(stock(before, ingredient.productId) + expectedMovements.filter(movement => movement.productId === ingredient.productId).reduce((sum, movement) => sum + movement.qty, 0) >= ingredient.quantity, "Production cannot consume more raw material than is in stock.");
       const priorMovements = expectedMovements.slice();
       expectedMovements.push(...productionMovements(run));
-      const outputProduct = expectedProducts.find(product => product.id === run.outputProductId)!;
+      const outputProduct = expectedProducts.find(product => product.id === run.outputProductId);
+      check(outputProduct, "Production output product does not exist.");
       const outputStock = stock({ ...before, movements: [...before.movements, ...priorMovements] }, run.outputProductId);
       const nextCost = round((outputStock * outputProduct.cost + outputQuantity * outputUnitCost) / (outputStock + outputQuantity));
       expectedProducts = expectedProducts.map(product => product.id === run.outputProductId ? { ...product, cost: nextCost } : product);
@@ -403,9 +410,9 @@ export function validateOperations(before: Store, after: Store, module: string, 
       if (same(old, next) || newLinks.some(link => link.tradeId === old.id)) continue;
       const correction = additions(before.corrections || [], after.corrections || []).find(c => c.tradeId === old.id);
       if (isPosted(old)) { check(!!correction && same(correction.after, next), "Posted bills are locked. Use an owner correction with a reason."); continue; }
-      check(old.status === "draft" && next!.status !== "void", "Voided bills are locked.");
+      check(old.status === "draft" && next.status !== "void", "Voided bills are locked.");
       requireOpenDate(before, old.date);
-      check(old.number === next!.number || old.status === "draft" && next!.status === "draft" && /^(?:SL|PRO)-\d{5}$/.test(next!.number) || old.status === "draft" && next!.status === "posted" && /^(?:INV|PUR)-\d+$/.test(next!.number), "Draft bill reference cannot change except when posting.");
+      check(old.number === next.number || old.status === "draft" && next.status === "draft" && /^(?:SL|PRO)-\d{5}$/.test(next.number) || old.status === "draft" && next.status === "posted" && /^(?:INV|PUR)-\d+$/.test(next.number), "Draft bill reference cannot change except when posting.");
     }
     for (const trade of after[key].filter(t => !before[key].some(old => old.id === t.id && same(old, t)) && !newLinks.some(link => link.tradeId === t.id) && !(after.corrections || []).some(c => c.tradeId === t.id && !before.corrections?.some(old => old.id === c.id)))) {
       requireOpenDate(before, trade.date);
@@ -413,8 +420,8 @@ export function validateOperations(before: Store, after: Store, module: string, 
       check((!trade.createdBy || trade.createdBy === actor.id) && (!trade.createdByName || !actor.name || trade.createdByName === actor.name), "Bill creator must match the signed-in user.");
       const base = { ...before, customers: after.customers, [key]: before[key].filter(t => t.id !== trade.id) };
       const replay = recordTrade(base, kind, trade);
-      const computed = replay[key].find(t => t.id === trade.id)!;
-      check(same(without(computed, ["createdAt", "postedAt"]), without(trade, ["createdAt", "postedAt"])), "Bill does not match valid posting calculations.");
+      const computed = replay[key].find(t => t.id === trade.id);
+      check(computed && same(without(computed, ["createdAt", "postedAt"]), without(trade, ["createdAt", "postedAt"])), "Bill does not match valid posting calculations.");
       expectedMovements.push(...replay.movements.slice(before.movements.length));
       // Purchase posting changes only the latest unit cost, not product identity/details.
       if (kind === "Purchase" && isPosted(trade)) expectedProducts = replay.products;
@@ -428,7 +435,8 @@ export function validateOperations(before: Store, after: Store, module: string, 
     immutable(before.customers, after.customers, "Existing customer profiles");
     for (const customer of additions(before.customers, after.customers)) {
       const trade = additions(before.invoices, after.invoices).find(t => t.contactId === customer.id) || before.invoices.find(t => newLinks.some(link => link.tradeId === t.id && link.customerId === customer.id));
-      if (trade?.walkInPhone) check(!before.customers.some(c => c.phone.replace(/[^0-9+]/g, "") === trade.walkInPhone!.replace(/[^0-9+]/g, "")), "Use the existing customer matched by phone instead of creating a duplicate.");
+      const walkInPhone = trade?.walkInPhone;
+      if (walkInPhone) check(!before.customers.some(c => c.phone.replace(/[^0-9+]/g, "") === walkInPhone.replace(/[^0-9+]/g, "")), "Use the existing customer matched by phone instead of creating a duplicate.");
       check(!!trade && customer.name === (trade.walkInName?.trim() || trade.walkInCompany?.trim() || `Walk-in ${trade.number}`) && customer.phone === (trade.walkInPhone?.trim() || "") && customer.address === (trade.walkInAddress?.trim() || "") && customer.company === (trade.walkInCompany?.trim() || "") && customer.email === "", "Billing can only add the walk-in customer on the new bill.");
     }
   }
@@ -445,8 +453,8 @@ export function validateOperations(before: Store, after: Store, module: string, 
     if (!same(old, next)) {
       check(same(without(old, ["status"]), without(next, ["status"])), "Forwarded cheque details cannot be changed.");
       const event = additions(before.chequeEvents || [], after.chequeEvents || []).find(e => e.paymentId === old.sourcePaymentId);
-      check(!!event, "Forwarded cheque status can only change through the cheque lifecycle.");
-      const replay = changeCheque(before, event!.paymentId, event!.status, event!.date, event!.accountId, event!.reason, actor);
+      check(event, "Forwarded cheque status can only change through the cheque lifecycle.");
+      const replay = changeCheque(before, event.paymentId, event.status, event.date, event.accountId, event.reason, actor);
       check(same(replay.crossCheques?.find(c => c.id === old.id), next), "Forwarded cheque status does not match its audit event.");
     }
   }
@@ -454,8 +462,8 @@ export function validateOperations(before: Store, after: Store, module: string, 
     const source = after.payments.find(p => p.id === crossCheque.sourcePaymentId);
     const priorSource = before.payments.find(p => p.id === crossCheque.sourcePaymentId);
     check(nextCrossCheques.filter(c => c.sourcePaymentId === crossCheque.sourcePaymentId).length === 1, "A customer cheque can only be forwarded once.");
-    check(!!source && source.kind === "Customer" && source.method === "Cheque" && source.amount > 0 && (source.chequeStatus || "pending") === "pending" && !source.clearedDate, "Only a positive pending customer cheque can be forwarded.");
-    check(crossCheque.status === "pending" && validDate(crossCheque.date) && crossCheque.date >= source!.date && crossCheque.customerId === source!.contactId && crossCheque.amount === source!.amount, "Forwarded cheque details must match the source cheque.");
+    check(source && source.kind === "Customer" && source.method === "Cheque" && source.amount > 0 && (source.chequeStatus || "pending") === "pending" && !source.clearedDate, "Only a positive pending customer cheque can be forwarded.");
+    check(crossCheque.status === "pending" && validDate(crossCheque.date) && crossCheque.date >= source.date && crossCheque.customerId === source.contactId && crossCheque.amount === source.amount, "Forwarded cheque details must match the source cheque.");
     check(!priorSource || (priorSource.kind === "Customer" && priorSource.method === "Cheque" && priorSource.amount > 0 && (priorSource.chequeStatus || "pending") === "pending" && !priorSource.clearedDate), "Only an unforwarded pending customer cheque can be forwarded.");
     if (crossCheque.destinationKind === "Supplier") {
       const supplier = after.suppliers.find(c => c.id === crossCheque.destinationId);
@@ -466,16 +474,16 @@ export function validateOperations(before: Store, after: Store, module: string, 
     check((crossCheque.allocations || []).every(allocation => Number.isFinite(allocation.amount) && allocation.amount > 0 && round(allocation.amount) === allocation.amount) && round((crossCheque.allocations || []).reduce((sum, allocation) => sum + allocation.amount, 0)) <= crossCheque.amount, "Invalid forwarded cheque allocations.");
     for (const allocation of crossCheque.allocations || []) {
       const trade = after.purchases.find(item => item.id === allocation.tradeId && item.contactId === crossCheque.destinationId);
-      check(crossCheque.destinationKind === "Supplier" && !!trade && isPosted(trade), "Forwarded cheque allocations must link to posted purchases for the selected supplier.");
+      check(crossCheque.destinationKind === "Supplier" && trade && isPosted(trade), "Forwarded cheque allocations must link to posted purchases for the selected supplier.");
       const pendingPayments = after.payments.filter(payment => payment.chequeStatus === "pending" && (payment.tradeId === allocation.tradeId || payment.allocations?.some(item => item.tradeId === allocation.tradeId))).reduce((sum, payment) => sum + (payment.allocations?.find(item => item.tradeId === allocation.tradeId)?.amount || (payment.tradeId === allocation.tradeId ? Math.abs(payment.amount) : 0)), 0);
       const pendingForwarded = oldCrossCheques.filter(item => item.destinationKind === "Supplier" && item.destinationId === crossCheque.destinationId && ["pending", "submitted"].includes(item.status)).reduce((sum, item) => sum + (item.allocations || []).filter(row => row.tradeId === allocation.tradeId).reduce((n, row) => n + row.amount, 0), 0);
-      check(allocation.amount + pendingPayments + pendingForwarded <= Math.max(0, balance(after, trade!)), "Forwarded cheque allocation exceeds the purchase balance after pending payments.");
+      check(allocation.amount + pendingPayments + pendingForwarded <= Math.max(0, balance(after, trade)), "Forwarded cheque allocation exceeds the purchase balance after pending payments.");
     }
   }
   for (const p of before.payments) {
     const next = after.payments.find(a => a.id === p.id);
-    check(!!next, "Payments cannot be deleted.");
-    const detachedPurchasePayment = p.kind === "Supplier" && !!p.tradeId && !after.purchases.some(trade => trade.id === p.tradeId) && next!.tradeId === "" && next!.advance === true;
+    check(next, "Payments cannot be deleted.");
+    const detachedPurchasePayment = p.kind === "Supplier" && !!p.tradeId && !after.purchases.some(trade => trade.id === p.tradeId) && next.tradeId === "" && next.advance === true;
     if (!same(p, next) && !detachedPurchasePayment && !newLinks.some(link => link.tradeId === p.tradeId)) {
       const migratedNotes = { ...p, notes: returnNotesWithNumbers(p, after.returns) };
       const returnNoteMigration = module === "Payments" && actor.role === "owner" && same(migratedNotes, next);
@@ -510,11 +518,14 @@ export function validateOperations(before: Store, after: Store, module: string, 
     const countMovements = addedMovements.filter(m => typeof m.reference === "string" && m.reference.startsWith("COUNT-"));
     const expectedCountMovements: Store["movements"] = [];
     for (const id of countPosts) {
-      const count = after.stockCounts!.find(item => item.id === id)!;
-      const previous = before.stockCounts!.find(item => item.id === id)!;
+      const count = after.stockCounts?.find(item => item.id === id);
+      const previous = before.stockCounts?.find(item => item.id === id);
+      check(count && previous, "Stock count could not be matched.");
       for (let index = 0; index < count.lines.length; index++) {
         const line = count.lines[index];
-        const delta = roundQty(line.counted! - previous.lines[index].expected);
+        const counted = line.counted;
+        check(counted !== undefined, "Missing counted stock quantity.");
+        const delta = roundQty(counted - previous.lines[index].expected);
         if (delta) expectedCountMovements.push({ id: "", productId: line.productId, qty: delta, date: count.date, type: delta > 0 ? "Stock in" : "Stock out", reference: `COUNT-${id}`, reason: "Physical stock count" });
       }
     }
@@ -553,29 +564,29 @@ export function validateOperations(before: Store, after: Store, module: string, 
       if (v.reversalOf) {
         check(actor.role === "owner" && !!v.notes.trim(), "Only the owner can reverse vouchers, with a reason.");
         const original = before[key]?.find(a => a.id === v.reversalOf && a.status === "posted");
-        check(!!original && v.status === "posted" && v.date >= original.date && v.date <= today() && !(before[key] || []).some(a => a.reversalOf === original.id) && (after[key] || []).filter(a => a.reversalOf === original.id).length === 1, "Invalid or duplicate reversal.");
-        const oldLines = key === "journals" ? (original as any).lines : bankVoucherLines(before, original as any);
-        const newLines = key === "journals" ? (v as any).lines : bankVoucherLines(after, v as any);
-        const canonicalLines = (lines: any[], store: Store, postedAt: string, reverse: boolean) => lines.map((line: any) => {
+        check(original && v.status === "posted" && v.date >= original.date && v.date <= today() && !(before[key] || []).some(a => a.reversalOf === original.id) && (after[key] || []).filter(a => a.reversalOf === original.id).length === 1, "Invalid or duplicate reversal.");
+        const oldLines: JournalLine[] = key === "journals" ? (original as JournalVoucher).lines : bankVoucherLines(before, original as BankVoucher);
+        const newLines: JournalLine[] = key === "journals" ? (v as JournalVoucher).lines : bankVoucherLines(after, v as BankVoucher);
+        const canonicalLines = (lines: JournalLine[], store: Store, postedAt: string, reverse: boolean) => lines.map((line) => {
           const linked = (store.financialAccounts || []).filter(bank => bank.ledgerAccountId === line.accountId && (!bank.createdAt || bank.createdAt <= postedAt));
           return { accountId: line.accountId, financialAccountId: line.financialAccountId || (linked.length === 1 ? linked[0].id : ""), debit: reverse ? line.credit : line.debit, credit: reverse ? line.debit : line.credit };
         }).sort((a, b) => a.accountId.localeCompare(b.accountId) || a.financialAccountId.localeCompare(b.financialAccountId) || a.debit - b.debit || a.credit - b.credit);
-        check(same(canonicalLines(oldLines, before, original!.postedAt!, true), canonicalLines(newLines, after, v.postedAt!, false)), "Reversal must exactly reverse the original entries.");
+        check(original.postedAt && v.postedAt && same(canonicalLines(oldLines, before, original.postedAt, true), canonicalLines(newLines, after, v.postedAt, false)), "Reversal must exactly reverse the original entries.");
       }
     }
   }
   for (const old of before.dailyCloses || []) {
     const next = after.dailyCloses?.find(c => c.id === old.id);
-    check(!!next, "Closing records cannot be deleted.");
+    check(next, "Closing records cannot be deleted.");
     if (!same(old, next)) {
-      check(actor.role === "owner" && old.status === "closed" && next!.status === "reopened" && !!next!.reopenedBy && !!next!.reopenReason?.trim() && Number.isFinite(Date.parse(next!.reopenedAt || "")), "Only the owner can reopen a closing, with a reason.");
+      check(actor.role === "owner" && old.status === "closed" && next.status === "reopened" && !!next.reopenedBy && !!next.reopenReason?.trim() && Number.isFinite(Date.parse(next.reopenedAt || "")), "Only the owner can reopen a closing, with a reason.");
       check(same(without(old, ["status"]), without(next, ["status", "reopenedAt", "reopenedBy", "reopenReason"])), "Saved closing figures cannot change.");
       check(!before.dailyCloses?.some(c => c.status === "closed" && c.date > old.date), "Reopen later closings first.");
     }
   }
   for (const close of additions(before.dailyCloses || [], after.dailyCloses || [])) {
-    const replay = closeDay(before, close.date, close.counted, close.explanation, actor).dailyCloses!.at(-1)!;
-    check(close.actorId === actor.id && same(without(replay, ["id", "closedAt"]), without(close, ["id", "closedAt"])), "Closing figures must match the saved transaction history.");
+    const replay = closeDay(before, close.date, close.counted, close.explanation, actor).dailyCloses?.at(-1);
+    check(replay && close.actorId === actor.id && same(without(replay, ["id", "closedAt"]), without(close, ["id", "closedAt"])), "Closing figures must match the saved transaction history.");
   }
   // Closed periods also protect opening balances that would change a saved statement.
   for (const account of chartAccounts(after)) { const old = chartAccounts(before).find(a => a.id === account.id); if (account.openingBalance !== 0 && (!old || !same(old, account))) requireOpenDate(before, account.openingDate); }

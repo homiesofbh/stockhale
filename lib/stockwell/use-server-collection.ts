@@ -33,17 +33,17 @@ export type CollectionFilters = {
   pageSize?: number;
   enabled?: boolean;
 };
-export type CollectionPage<T> = {
+export type CollectionPage<T, A = Record<string, number | undefined>> = {
   records: T[];
   count: number;
   page: number;
   pageSize: number;
-  aggregates?: Record<string, any>;
+  aggregates?: A;
   meta?: Record<string, unknown>;
 };
-export function useServerCollection<T>(filters: CollectionFilters) {
+export function useServerCollection<T, A = Record<string, number | undefined>>(filters: CollectionFilters) {
   const [page, setPage] = useState(1);
-  const [data, setData] = useState<CollectionPage<T>>({ records: [], count: 0, page: 1, pageSize: filters.pageSize || 25 });
+  const [data, setData] = useState<CollectionPage<T, A>>({ records: [], count: 0, page: 1, pageSize: filters.pageSize || 25 });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const { collection, module = "", query = "", secondaryQuery = "", productId = "", productIds = [], productRole = "", contactId = "", postedOnly = false, noContactOnly = false, unpaidOnly = false, tradeId = "", forwardableOnly = false, actor = "", moduleFilter = "", week = "", accountId = "", bankOnly = false, secondaryFrom = "", secondaryTo = "", from = "", to = "", category = "All", status = "All", paymentMethod = "All", snapshotDate = "", sortBy = "", sortDirection = "asc", pageSize = 25, enabled = true } = filters;

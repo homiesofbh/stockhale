@@ -284,7 +284,7 @@ test('linked payments and returns block uncontrolled bill correction', () => {
  assert.throws(() => o.correctTrade(s, 'Sale', s.invoices[0], 'Edit', owner), /linked/);
 });
 test('expense policy uses Karachi calendar dates, rejects future dates and preserves late offline review', () => {
- const time = `${day}T08:00:00Z`, actor = context(clerk), s = fixture();
+ const time = `${day}T08:00:00Z`, s = fixture();
  assert.equal(o.expenseDateAllowed(before, clerk, time), true); assert.equal(o.expenseDateAllowed(o.previousDate(day, 3), clerk, time), false);
  assert.equal(o.expenseDateAllowed(o.previousDate(day, -1), owner, time), false);
  assert.equal(o.expenseDateAllowed(o.previousDate(day, 10), owner, time), true);

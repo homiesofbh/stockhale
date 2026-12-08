@@ -567,9 +567,9 @@ export const supplierPayableBalance = (s: Store, supplierId: string) => {
 };
 export const periodMatch = (date: string, from: string, to: string) =>
   (!from || date >= from) && (!to || date <= to);
-const assert = (ok: boolean, message: string) => {
+function assert(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message);
-};
+}
 const validNumber = (n: number, min = 0) => Number.isFinite(n) && n >= min;
 /** Preserve leading zeroes and reject ambiguous legacy product codes. */
 export function findProductByCode(products: Product[], input: string): Product {
@@ -742,7 +742,7 @@ export function recordTrade(
     );
     demand.set(l.productId, roundQty((demand.get(l.productId) || 0) + l.qty));
   });
-  t = { ...t, lines: t.lines.map(l => ({ ...l, discount: l.discount || 0, cost: kind === "Sale" ? s.products.find(p => p.id === l.productId)!.cost : l.price })) };
+  t = { ...t, lines: t.lines.map(l => ({ ...l, discount: l.discount || 0, cost: kind === "Sale" ? (s.products.find(p => p.id === l.productId)?.cost ?? l.cost) : l.price })) };
   if (kind === "Sale" && t.status !== "draft")
     demand.forEach((qty, id) =>
       assert(
@@ -779,7 +779,7 @@ export function recordTrade(
     paid: t.status !== "draft" && t.method === "Cheque" ? 0 : t.paid,
     status: t.status === "draft" ? "draft" as const : "posted" as const,
     postedAt: t.status === "draft" ? undefined : t.postedAt || new Date().toISOString(),
-    costBefore: kind === "Purchase" && t.status !== "draft" ? Object.fromEntries(t.lines.map(l => [l.productId, s.products.find(p => p.id === l.productId)!.cost])) : undefined,
+    costBefore: kind === "Purchase" && t.status !== "draft" ? Object.fromEntries(t.lines.map(l => [l.productId, s.products.find(p => p.id === l.productId)?.cost ?? l.cost])) : undefined,
   };
   const moves: Movement[] = trade.lines.map((l) => ({
     id: uid(),
@@ -827,9 +827,9 @@ export function recordPayment(s: Store, p: Payment): Store {
   requireOpenDate(s, p.date);
   if (p.reversalOfCorrectionId) {
     const correction = (s.corrections || []).find(item => item.id === p.reversalOfCorrectionId);
-    assert(!!correction && correction.after.status === "void" && correction.before.contactId === p.contactId &&
+    assert(correction && correction.after.status === "void" && correction.before.contactId === p.contactId &&
       (correction.kind === "Sale" ? p.kind === "Customer" : p.kind === "Supplier"), "Choose a matching paid-bill reversal settlement.");
-    const settlement = correction!.settlement;
+    const settlement = correction.settlement;
     if (p.advance) {
       assert(p.method === "Credit adjustment" && settlement?.advancePaymentId === p.id && settlement.retainedAmount === p.amount && p.amount > 0,
         "Retained reversal credit must match its paid-bill correction.");
@@ -876,10 +876,10 @@ export function recordPayment(s: Store, p: Payment): Store {
   if (p.advanceApplication) {
     const source = s.payments.find(payment => payment.id === p.sourceAdvanceId && payment.advance && !payment.tradeId && payment.kind === p.kind && payment.contactId === p.contactId && isSettledPayment(payment));
     const used = s.payments.filter(payment => payment.advanceApplication && payment.sourceAdvanceId === p.sourceAdvanceId && isSettledPayment(payment)).reduce((sum, payment) => sum + payment.amount, 0);
-    assert(!!source && !(s.crossCheques || []).some(cheque => cheque.sourcePaymentId === source!.id), "Choose an available, settled advance for this bill.");
-    assert(p.method === "Credit adjustment" && !!t && isPosted(t) && t.contactId === p.contactId, "Advance applications must be linked to a posted bill for the same contact.");
-    assert(Number.isFinite(p.amount) && p.amount > 0 && round(p.amount) === p.amount && p.amount <= source!.amount - used, "The applied amount exceeds the remaining advance balance.");
-    assert(p.amount <= Math.max(0, balance(s, t!)), "The applied advance exceeds this bill's remaining balance.");
+    assert(source && !(s.crossCheques || []).some(cheque => cheque.sourcePaymentId === source.id), "Choose an available, settled advance for this bill.");
+    assert(p.method === "Credit adjustment" && t && isPosted(t) && t.contactId === p.contactId, "Advance applications must be linked to a posted bill for the same contact.");
+    assert(Number.isFinite(p.amount) && p.amount > 0 && round(p.amount) === p.amount && p.amount <= source.amount - used, "The applied amount exceeds the remaining advance balance.");
+    assert(p.amount <= Math.max(0, balance(s, t)), "The applied advance exceeds this bill's remaining balance.");
     assert(s.heads.includes(p.head), "Choose an existing account head from the list.");
     return { ...s, payments: [...s.payments, { ...p, createdAt: Date.now() }] };
   }
@@ -906,10 +906,10 @@ export function recordPayment(s: Store, p: Payment): Store {
     assert(round(p.allocations.reduce((sum, allocation) => sum + allocation.amount, 0)) === p.amount, "The payment amount must equal the total allocated across selected bills.");
     for (const allocation of p.allocations) {
       const allocatedTrade = (p.kind === "Customer" ? s.invoices : s.purchases).find(item => item.id === allocation.tradeId && item.contactId === p.contactId);
-      assert(!!allocatedTrade && isPosted(allocatedTrade), "Select posted bills belonging to this contact.");
-      const pending = s.payments.filter(payment => payment.chequeStatus === "pending" && (payment.tradeId === allocatedTrade!.id || payment.allocations?.some(item => item.tradeId === allocatedTrade!.id))).reduce((sum, payment) => sum + (payment.allocations?.find(item => item.tradeId === allocatedTrade!.id)?.amount || (payment.tradeId === allocatedTrade!.id ? Math.abs(payment.amount) : 0)), 0);
-      const pendingForwarded = (s.crossCheques || []).filter(cheque => cheque.destinationKind === "Supplier" && cheque.destinationId === allocatedTrade!.contactId && ["pending", "submitted"].includes(cheque.status)).reduce((sum, cheque) => sum + (cheque.allocations || []).filter(item => item.tradeId === allocatedTrade!.id).reduce((n, item) => n + item.amount, 0), 0);
-      assert(allocation.amount + pending + pendingForwarded <= Math.max(0, balance(s, allocatedTrade!)), "An allocation exceeds a selected bill's remaining balance after pending cheques.");
+      assert(allocatedTrade && isPosted(allocatedTrade), "Select posted bills belonging to this contact.");
+      const pending = s.payments.filter(payment => payment.chequeStatus === "pending" && (payment.tradeId === allocatedTrade.id || payment.allocations?.some(item => item.tradeId === allocatedTrade.id))).reduce((sum, payment) => sum + (payment.allocations?.find(item => item.tradeId === allocatedTrade.id)?.amount || (payment.tradeId === allocatedTrade.id ? Math.abs(payment.amount) : 0)), 0);
+      const pendingForwarded = (s.crossCheques || []).filter(cheque => cheque.destinationKind === "Supplier" && cheque.destinationId === allocatedTrade.contactId && ["pending", "submitted"].includes(cheque.status)).reduce((sum, cheque) => sum + (cheque.allocations || []).filter(item => item.tradeId === allocatedTrade.id).reduce((n, item) => n + item.amount, 0), 0);
+      assert(allocation.amount + pending + pendingForwarded <= Math.max(0, balance(s, allocatedTrade)), "An allocation exceeds a selected bill's remaining balance after pending cheques.");
     }
     assert(s.heads.includes(p.head), "Choose an existing account head from the list.");
     assert(p.method === "Cash" || p.method === "Bank" || p.method === "Cheque" || (s.financialAccounts || []).some(account => account.name === p.method && account.active !== false), "Choose Cash, Bank, Cheque, or an active payment account from the list.");
@@ -1148,11 +1148,17 @@ export function financialRows(s: Store): FinancialRow[] {
     const contribution = p.kind === "Contribution";
     const amount = contribution ? p.amount : -p.amount;
     push(p.date, p.partner, `Partner ${p.kind.toLowerCase()}`, p.method === "Cash" ? "Cash" : p.method, p.method, amount, amount, "", p.financialAccountId);
-    rows.at(-1)!.debit = contribution ? p.amount : 0;
-    rows.at(-1)!.credit = contribution ? 0 : p.amount;
+    const cashRow = rows.at(-1);
+    if (cashRow) {
+      cashRow.debit = contribution ? p.amount : 0;
+      cashRow.credit = contribution ? 0 : p.amount;
+    }
     push(p.date, p.partner, `Partner ${p.kind.toLowerCase()}`, `${contribution ? "Partner capital" : "Partner drawings"} · ${p.partner}`, "Journal adjustment", -amount, 0);
-    rows.at(-1)!.debit = contribution ? 0 : p.amount;
-    rows.at(-1)!.credit = contribution ? p.amount : 0;
+    const capitalRow = rows.at(-1);
+    if (capitalRow) {
+      capitalRow.debit = contribution ? 0 : p.amount;
+      capitalRow.credit = contribution ? p.amount : 0;
+    }
   });
   (s.corrections || []).forEach(c => {
     const sign = c.kind === "Sale" ? 1 : -1;

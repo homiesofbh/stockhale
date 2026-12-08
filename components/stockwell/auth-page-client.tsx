@@ -1,9 +1,9 @@
 "use client";
-import { workspaceRequest } from "@/lib/stockwell/workspace-request";
-import { CACHE_VERSION, migrateCache } from "@/lib/stockwell/cache-migrations";
-import { cacheKey } from "@/lib/stockwell/workspace";
-import { useEffect, useState, type FormEvent } from "react";
+
 import Link from "next/link";
+import { useAuthForm } from "@/hooks/use-auth-form";
+import { ROUTES } from "@/lib/config/routes";
+
 export function AuthPageClient({
   signup = false,
   team = false,
@@ -13,87 +13,21 @@ export function AuthPageClient({
   team?: boolean;
   allowPublicSignup?: boolean;
 }) {
-  const [error, setError] = useState(""),
-    [busy, setBusy] = useState(false),
-    [invite, setInvite] = useState(""),
-    [showPassword, setShowPassword] = useState(false);
-  const teamSignup = signup && (team || !!invite);
-  const publicSignupUnavailable =
-    signup && !team && !invite && !allowPublicSignup;
-  useEffect(() => {
-    setInvite(new URLSearchParams(location.search).get("invite") || "");
-  }, []);
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setBusy(true);
-    setError("");
-    const data = Object.fromEntries(new FormData(e.currentTarget));
-    try {
-      if (signup && data.password !== data.confirmPassword)
-        throw new Error("Passwords do not match.");
-      if (team && !invite)
-        throw new Error(
-          "Open the signup link provided by your workspace owner."
-        );
-      const w = await workspaceRequest({
-        ...Object.fromEntries(
-          Object.entries(data).filter(([key]) => key !== "confirmPassword")
-        ),
-        invite,
-        action: teamSignup ? "team-signup" : signup ? "signup" : "signin",
-        compactAuth: true,
-      });
-      if (!w.id) throw new Error("Sign-in succeeded but StockHale could not identify your workspace. Please retry.");
-      const existing = localStorage.getItem(cacheKey(w.id));
-      const cached = existing ? migrateCache(JSON.parse(existing)) : null;
-      if (!w.member) throw new Error("StockHale could not identify your workspace membership. Please sign in again.");
-      if (w.compactAuth === true) {
-        if (cached?.queue.length && cached.workspace.member.id !== w.member.id) {
-          throw new Error("Sign in as the user who created the pending changes before switching accounts.");
-        }
-        if (!cached || cached.workspace.member.id !== w.member.id) {
-          const snapshot = await workspaceRequest();
-          if (snapshot.id !== w.id || snapshot.member?.id !== w.member.id) throw new Error("The active workspace changed. Please sign in again.");
-          localStorage.setItem(cacheKey(w.id), JSON.stringify({ version: CACHE_VERSION, workspace: snapshot, revision: snapshot.revision, queue: [] }));
-          localStorage.setItem("stockhale.active", w.id);
-          location.assign("/workspace");
-          return;
-        }
-        localStorage.setItem(cacheKey(w.id), JSON.stringify({
-          ...cached,
-          workspace: { ...cached.workspace, member: w.member },
-        }));
-        localStorage.setItem("stockhale.active", w.id);
-        location.assign("/workspace");
-        return;
-      }
-      if (cached?.queue?.length && cached.workspace.member.id !== w.member.id)
-        throw new Error(
-          "Pending records belong to another user. Sign in as that user to sync them first."
-        );
-      const workspace = w.locked && cached && cached.workspace.member.id === w.member.id
-        ? { ...w, store: cached.workspace.store, revision: cached.workspace.revision }
-        : w;
-      localStorage.setItem(
-        cacheKey(w.id),
-        JSON.stringify(
-          cached?.queue?.length
-            ? { ...cached, workspace: { ...workspace, store: cached.workspace.store, revision: cached.revision } }
-            : { version: CACHE_VERSION, workspace, revision: workspace.revision, queue: [] }
-        )
-      );
-      localStorage.setItem("stockhale.active", w.id);
-      location.assign("/workspace");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not sign in");
-    } finally {
-      setBusy(false);
-    }
-  }
+  const {
+    error,
+    busy,
+    invite,
+    showPassword,
+    setShowPassword,
+    teamSignup,
+    publicSignupUnavailable,
+    submit,
+  } = useAuthForm({ signup, team, allowPublicSignup });
+
   return (
     <main className="auth-shell">
       <section className="auth-intro">
-        <Link className="brand marketing-brand" href="/">
+        <Link className="brand marketing-brand" href={ROUTES.home}>
           <span className="brand-mark"><span>S</span></span>
           <span>STOCKHALE<span className="brand-dot">.</span></span>
         </Link>
@@ -135,12 +69,7 @@ export function AuthPageClient({
             {signup && (
               <label className="field">
                 <span>Your name</span>
-                <input
-                  name="name"
-                  required
-                  maxLength={200}
-                  autoComplete="name"
-                />
+                <input name="name" required maxLength={200} autoComplete="name" />
               </label>
             )}
             {signup && !team && !invite && (
@@ -197,13 +126,14 @@ export function AuthPageClient({
                 <input name="legalConsent" type="checkbox" required />
                 <span>
                   I agree to the{" "}
-                  <a href="/terms-and-conditions" target="_blank" rel="noreferrer">
+                  <Link href={ROUTES.termsAndConditions} target="_blank" rel="noreferrer">
                     Terms &amp; Conditions
-                  </a>{" "}
+                  </Link>{" "}
                   and acknowledge the{" "}
-                  <a href="/privacy-policy" target="_blank" rel="noreferrer">
+                  <Link href={ROUTES.privacyPolicy} target="_blank" rel="noreferrer">
                     Privacy Policy
-                  </a>.
+                  </Link>
+                  .
                 </span>
               </label>
             )}
@@ -237,20 +167,20 @@ export function AuthPageClient({
                 ? "New to StockHale?"
                 : ""}{" "}
             {signup ? (
-              <a href="/sign-in">Sign in</a>
+              <Link href={ROUTES.signIn}>Sign in</Link>
             ) : allowPublicSignup ? (
-              <a href="/sign-up">Sign up</a>
+              <Link href={ROUTES.signUp}>Sign up</Link>
             ) : null}
           </p>
         )}
         {!signup && (
           <p>
-            <a href="/forgot-password">Forgot your password?</a>
+            <Link href={ROUTES.forgotPassword}>Forgot your password?</Link>
           </p>
         )}
         {!team && !invite && (
           <p>
-            <a href="/team-sign-up">Team member signup</a>
+            <Link href={ROUTES.teamSignUp}>Team member signup</Link>
           </p>
         )}
       </section>

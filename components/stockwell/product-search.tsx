@@ -1,9 +1,8 @@
 "use client";
 
 import { Search, X } from "lucide-react";
-import { money, stock, type Store } from "@/lib/stockwell/model";
-import { Empty, Table } from "./ui";
-import { ServerPagination } from "./ui";
+import { money, stock, type Contact, type Product, type Store } from "@/lib/stockwell/model";
+import { Empty, ServerPagination, Table } from "./ui";
 import { useServerCollection } from "@/lib/stockwell/use-server-collection";
 
 type Props = {
@@ -16,11 +15,11 @@ type Props = {
 };
 
 export function ProductSearch({ store, query, onChange, canSearch, canSearchCustomers = canSearch, canSearchSuppliers = canSearch }: Props) {
-  if (!canSearch && !canSearchCustomers && !canSearchSuppliers) return null;
   const normalizedQuery = query.trim().toLowerCase();
-  const productsPage = useServerCollection<any>({ collection: "products", query, pageSize: 10, enabled: canSearch && !!normalizedQuery });
-  const customersPage = useServerCollection<any>({ collection: "customers", query, module: "Customers", pageSize: 10, enabled: canSearchCustomers && !!normalizedQuery });
-  const suppliersPage = useServerCollection<any>({ collection: "suppliers", query, module: "Suppliers", pageSize: 10, enabled: canSearchSuppliers && !!normalizedQuery });
+  const productsPage = useServerCollection<Product>({ collection: "products", query, pageSize: 10, enabled: canSearch && Boolean(normalizedQuery) });
+  const customersPage = useServerCollection<Contact>({ collection: "customers", query, module: "Customers", pageSize: 10, enabled: canSearchCustomers && Boolean(normalizedQuery) });
+  const suppliersPage = useServerCollection<Contact>({ collection: "suppliers", query, module: "Suppliers", pageSize: 10, enabled: canSearchSuppliers && Boolean(normalizedQuery) });
+  if (!canSearch && !canSearchCustomers && !canSearchSuppliers) return null;
   const matchingProducts = productsPage.records;
   const matchingContacts = [...customersPage.records.map(contact => [contact, "Customer"] as const), ...suppliersPage.records.map(contact => [contact, "Supplier"] as const)];
   return (
