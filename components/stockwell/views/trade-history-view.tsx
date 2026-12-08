@@ -5,6 +5,7 @@ import type { JSX } from "react";
 import { attachmentDownloadUrl } from "@/lib/stockwell/attachment-client";
 import { useState } from "react";
 import { useServerCollection } from "@/lib/stockwell/use-server-collection";
+import { TradeItemValues } from "@/components/stockwell/trade-item-values";
 type Props = {
   module: "Purchases" | "Billing";
   query: string;
@@ -15,6 +16,7 @@ type Props = {
   basicHeaders: string[];
   products: Product[];
   tradeRows: (list: Trade[], supplier?: boolean) => (string | JSX.Element)[][];
+  openProduct?: (productId: string) => void;
 };
 export function TradeHistoryView({
   module,
@@ -26,6 +28,7 @@ export function TradeHistoryView({
   basicHeaders,
   products,
   tradeRows,
+  openProduct,
 }: Props) {
   const [error, setError] = useState("");
   const result = useServerCollection<Trade>({ collection: module === "Billing" ? "invoices" : "purchases", module, query, from, to, status, paymentMethod, pageSize: 25 });
@@ -36,11 +39,11 @@ export function TradeHistoryView({
     const row = tradeRows([p], true)[0] || [];
     const items = p.lines.map(line => {
       const product = productsById.get(line.productId);
-      return { name: product?.name || "Unknown product", quantity: line.qty, unit: line.unit || product?.unit || "piece", gsm: product?.gsm ?? "—", total: money(line.qty * line.price - (line.discount || 0)) };
+      return { productId: line.productId, name: product?.name || "Unknown product", quantity: line.qty, unit: line.unit || product?.unit || "piece", gsm: product?.gsm ?? "—", rate: money(line.price), total: money(line.qty * line.price - (line.discount || 0)) };
     });
-    const list = (label: string, values: string[]) => values.length === 1 ? values[0] : <details><summary>{label}</summary><ul>{items.map((item, index) => <li key={`${item.name}-${index}`}>{item.name}: {values[index]}</li>)}</ul></details>;
-    row.splice(3, 2, list("Quantities", items.map(item => String(item.quantity))), list("Units", items.map(item => item.unit)));
-    row.splice(5, 0, list("GSM", items.map(item => String(item.gsm))), items.length === 1 ? items[0].total : list("Line totals", items.map(item => item.total)));
+    const values = (label: string, key: "quantity" | "unit" | "gsm" | "rate" | "total") => <TradeItemValues label={label} values={items.map(item => ({ productId: item.productId, product: item.name, value: item[key] }))} onProduct={openProduct} />;
+    row.splice(3, 2, values("Quantity", "quantity"), values("UOM", "unit"));
+    row.splice(5, 0, values("GSM", "gsm"), values("Line total", "total"));
     return [...row, links(p.attachments)];
   });
   const links = (attachments: Attachment[] = []) => <>{attachments.map(a => <button key={a.id} className="link" onClick={async () => { try { window.open(await attachmentDownloadUrl(a.key), "_blank", "noopener,noreferrer"); } catch (e) { setError(e instanceof Error ? e.message : "Could not open attachment."); } }}>{a.name}</button>)}</>;

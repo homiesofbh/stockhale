@@ -11,6 +11,7 @@ import { money, today, type Store } from "@/lib/stockwell/model";
 import { bankBalanceSummary, sharedBankLedger } from "@/lib/stockwell/bank-vouchers";
 import { useServerCollection } from "@/lib/stockwell/use-server-collection";
 import { useRecoverableState } from "../ui-state-recovery";
+import { GlassSelect } from "@/components/stockwell/glass-select";
 function weekLabel(start: string) {
   const first = new Date(`${start}T00:00:00Z`);
   const last = new Date(first);
@@ -37,15 +38,19 @@ export function AccountHeadsView({ s, query, from, to, commit, actor }: Props) {
   const [selectedWeek, setSelectedWeek] = useRecoverableState("accounts.selected-week", "");
   const [journalOrder, setJournalOrder] = useRecoverableState<TableSort>("accounts.journal-sort", null);
   const [transactionOrder, setTransactionOrder] = useRecoverableState<TableSort>("accounts.transaction-sort", null);
+  const [headFilter, setHeadFilter] = useRecoverableState("accounts.head-filter", "All");
+  const [transactionViewMode, setTransactionViewMode] = useRecoverableState<"week" | "period">("accounts.tx-view-mode", "week");
+  const accounts = chartAccounts(s);
   const accountDirectory = useServerCollection<Account>({ collection: "accountDirectory", query, from, to, pageSize: 25 });
   const journalPage = useServerCollection<JournalVoucher>({ collection: "journals", query, from, to, sortBy: journalOrder?.column, sortDirection: journalOrder?.direction, pageSize: 20 });
-  const transactionPage = useServerCollection<FinancialRow>({ collection: "financialTransactions", query, from, to, week: selectedWeek, sortBy: transactionOrder?.column, sortDirection: transactionOrder?.direction, pageSize: 25 });
+  const transactionPage = useServerCollection<FinancialRow>({ collection: "financialTransactions", query, from, to, head: headFilter === "All" ? "" : headFilter, week: transactionViewMode === "period" || from || to ? "all" : selectedWeek, sortBy: transactionOrder?.column, sortDirection: transactionOrder?.direction, pageSize: 25 });
   const accountSummaries = (transactionPage.meta?.accountSummaries as Array<{ id: string; transactionCount: number; transactionTotal: number }> | undefined) || [];
   const weeks = (transactionPage.meta?.weeks as string[] | undefined) || [];
   const weekIndex = Math.max(0, weeks.indexOf(selectedWeek));
   const activeWeek = (transactionPage.meta?.activeWeek as string | undefined) || "";
   const weeklyTransactions = transactionPage.records;
-  const accounts = chartAccounts(s);
+  const headNames = [...new Set([...accounts.map(account => account.name), ...s.heads].filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+  const showFullPeriod = transactionViewMode === "period" || Boolean(from || to);
   const bankSummary = bankBalanceSummary(s);
   const sharedBank = sharedBankLedger(s);
   const sorted = [...accounts].sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
@@ -125,10 +130,14 @@ export function AccountHeadsView({ s, query, from, to, commit, actor }: Props) {
       {reversing && <ReasonDialog title="Reverse journal voucher" close={() => setReversing("")} confirm={(reason, date) => commit(reverseVoucher(s, "Journal", reversing, date, reason, actor), "Journal reversal posted. Original retained.")} />}
       <section className="card mt-8">
         <div className="section-head">
-          <div><h2>Transactions by account head</h2><p>Monday–Sunday · {activeWeek ? weekLabel(activeWeek) : "No matching transactions"}</p></div>
-          <Badge>{weeklyTransactions.length} transactions</Badge>
+          <div><h2>Transactions by account head</h2><p>{showFullPeriod ? `${from || "Any date"} – ${to || "Today"}` : `Monday–Sunday · ${activeWeek ? weekLabel(activeWeek) : "No matching transactions"}`}</p></div>
+          <Badge>{transactionPage.count} transactions</Badge>
         </div>
-        {!!weeks.length && <nav className="account-week-pagination" aria-label="Transaction history weeks">
+        <div className="sub-actions">
+          <label className="field"><span>Account head</span><GlassSelect aria-label="Filter transactions by account head" value={headFilter} onValueChange={value => { setHeadFilter(value); setSelectedWeek(""); }}><option value="All">All heads</option>{headNames.map(name => <option key={name} value={name}>{name}</option>)}</GlassSelect></label>
+          {!from && !to && <button type="button" className="secondary-button" onClick={() => { setTransactionViewMode(showFullPeriod ? "week" : "period"); setSelectedWeek(""); }}>{showFullPeriod ? "Group by week" : "Show all transactions"}</button>}
+        </div>
+        {!showFullPeriod && !!weeks.length && <nav className="account-week-pagination" aria-label="Transaction history weeks">
           <button className="secondary" disabled={weekIndex >= weeks.length - 1} onClick={() => setSelectedWeek(weeks[weekIndex + 1])}>← Older week</button>
           <span aria-live="polite">Week {weekIndex + 1} of {weeks.length} with transactions</span>
           <button className="secondary" disabled={weekIndex === 0} onClick={() => setSelectedWeek(weeks[weekIndex - 1])}>Newer week →</button>

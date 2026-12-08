@@ -88,6 +88,8 @@ export type Movement = {
   createdAt?: number;
   productId: string;
   qty: number;
+  /** Historical unit valuation captured when the movement was written. */
+  unitCost?: number;
   date: string;
   type: string;
   reference: string;
@@ -272,9 +274,14 @@ export const isPosted = (t: Trade) => t.status !== "draft" && t.status !== "void
 export const compareTradeNumbersNewestFirst = (a: Trade, b: Trade) =>
   b.number.localeCompare(a.number, undefined, { numeric: true }) || b.date.localeCompare(a.date);
 export const uid = () => crypto.randomUUID();
-export const round = (n: number) =>
-  Math.round((n + Number.EPSILON) * 100) / 100;
-export const roundQty = (n: number) => Math.round((n + Number.EPSILON) * 1000) / 1000;
+export const round = (n: number) => {
+  const value = Math.round((n + Number.EPSILON) * 100) / 100;
+  return value === 0 ? 0 : value;
+};
+export const roundQty = (n: number) => {
+  const value = Math.round((n + Number.EPSILON) * 1000) / 1000;
+  return value === 0 ? 0 : value;
+};
 export const money = (n: number) =>
   new Intl.NumberFormat("en-PK", {
     style: "currency",
@@ -437,7 +444,8 @@ export function postStockCount(s: Store, countId: string, quantities: Record<str
     if (delta) next = {
       ...next,
       movements: [...next.movements, {
-        id: uid(), createdAt: Date.now(), productId: line.productId, qty: delta, date: count.date,
+        id: uid(), createdAt: Date.now(), productId: line.productId, qty: delta,
+        unitCost: next.products.find(product => product.id === line.productId)?.cost || 0, date: count.date,
         type: delta > 0 ? "Stock in" : "Stock out", reference: `COUNT-${count.id}`, reason: "Physical stock count",
       }],
     };
@@ -452,6 +460,61 @@ export const subtotal = (t: Pick<Trade, "lines">) =>
   round(t.lines.reduce((n, l) => n + l.qty * l.price, 0));
 export const lineDiscount = (t: Pick<Trade, "lines">) =>
   round(t.lines.reduce((n, l) => n + (l.discount || 0), 0));
+function purchaseLineUnitCost(trade: Trade, lineIndex: number): number {
+  const line = trade.lines[lineIndex];
+  const netLines = trade.lines.map(item => Math.max(0, item.qty * item.price - (item.discount || 0)));
+  const netSubtotal = netLines.reduce((sum, amount) => sum + amount, 0);
+  const share = netSubtotal ? trade.discount * netLines[lineIndex] / netSubtotal : 0;
+  return line?.qty ? Math.max(0, netLines[lineIndex] - share) / line.qty : 0;
+}
+export function stockMovementUnitCost(s: Store, movement: Movement): number {
+  const product = s.products.find(item => item.id === movement.productId);
+  const tradeList = movement.type === "Purchase" ? s.purchases : movement.type === "Sale" ? s.invoices : [];
+  const currentTrade = tradeList.find(item => item.number === movement.reference);
+  const trade = currentTrade ? (s.corrections || []).find(item => item.tradeId === currentTrade.id)?.before || currentTrade : undefined;
+  const matchingMovements = trade ? s.movements.filter(item => item.type === movement.type && item.reference === movement.reference && item.date === movement.date && (!movement.createdAt || !item.createdAt || item.createdAt === movement.createdAt)) : [];
+  const movementIndex = matchingMovements.findIndex(item => item.id === movement.id);
+  const matchesLine = (line: Line) => line.productId === movement.productId && line.qty === Math.abs(movement.qty);
+  const occurrence = movementIndex < 0 ? 0 : matchingMovements.slice(0, movementIndex).filter(item => item.productId === movement.productId && Math.abs(item.qty) === Math.abs(movement.qty)).length;
+  const matchingLines = trade?.lines.map((line, index) => ({ line, index })).filter(item => matchesLine(item.line)) || [];
+  const lineMatch = matchingLines[occurrence] || trade?.lines.map((line, index) => ({ line, index })).find(item => item.line.productId === movement.productId);
+  const line = lineMatch?.line;
+  const returnEntry = s.returns.find(item => item.createdAt === movement.createdAt && item.productId === movement.productId && item.date === movement.date);
+  if (movement.type === "Purchase" && trade && lineMatch) return purchaseLineUnitCost(trade, lineMatch.index);
+  if (["Sales return", "Purchase return", "Damaged stock"].includes(movement.type) && returnEntry) return returnEntry.cost;
+  if (movement.unitCost !== undefined && Number.isFinite(movement.unitCost)) return movement.unitCost;
+  if (movement.type === "Sale" && line) return line.cost ?? product?.cost ?? 0;
+  if (movement.type === "Opening stock" || !movement.type) {
+    let cost = 0, quantity = 0;
+    for (const current of s.purchases) {
+      const original = (s.corrections || []).find(item => item.tradeId === current.id)?.before || current;
+      if (!isPosted(original) || original.date > movement.date) continue;
+      original.lines.forEach((purchaseLine, index) => {
+        if (purchaseLine.productId !== movement.productId) return;
+        cost += purchaseLine.qty * purchaseLineUnitCost(original, index);
+        quantity += purchaseLine.qty;
+      });
+    }
+    if (quantity > 0) return cost / quantity;
+  }
+  return product?.cost ?? 0;
+}
+export function inventoryValue(s: Store, productId: string, through = ""): number {
+  const movementValue = s.movements
+    .filter(movement => movement.productId === productId && (!through || movement.date <= through))
+    .filter(movement => movement.type !== "Bill correction" && movement.type !== "Validation")
+    .reduce((sum, movement) => sum + movement.qty * stockMovementUnitCost(s, movement), 0);
+  const correctionValue = (s.corrections || []).filter(correction => !through || correction.date <= through).reduce((sum, correction) => {
+    const lineValue = (trade: Trade, purchase: boolean) => trade.lines.filter(line => line.productId === productId).reduce((value, line) => {
+      const index = trade.lines.indexOf(line);
+      return value + line.qty * (purchase ? purchaseLineUnitCost(trade, index) : line.cost);
+    }, 0);
+    const before = lineValue(correction.before, correction.kind === "Purchase");
+    const after = isPosted(correction.after) ? lineValue(correction.after, correction.kind === "Purchase") : 0;
+    return sum + (correction.kind === "Sale" ? before - after : after - before);
+  }, 0);
+  return round(movementValue + correctionValue);
+}
 export const total = (t: Pick<Trade, "lines" | "discount" | "tax">) =>
   round((subtotal(t) - lineDiscount(t) - t.discount) * (1 + t.tax / 100));
 export const returned = (s: Store, id: string) =>
@@ -648,6 +711,7 @@ export function saveProduct(s: Store, p: Product, opening = 0): Store {
               createdAt: Date.now(),
               productId: p.id,
               qty: opening,
+              unitCost: p.cost,
               date: today(),
               type: "Opening stock",
               reference: p.sku,
@@ -684,6 +748,7 @@ export function adjustStock(
         createdAt: Date.now(),
         productId,
         qty,
+        unitCost: s.products.find(product => product.id === productId)?.cost || 0,
         date,
         type: qty > 0 ? "Stock in" : "Stock out",
         reference: "Adjustment",
@@ -781,11 +846,12 @@ export function recordTrade(
     postedAt: t.status === "draft" ? undefined : t.postedAt || new Date().toISOString(),
     costBefore: kind === "Purchase" && t.status !== "draft" ? Object.fromEntries(t.lines.map(l => [l.productId, s.products.find(p => p.id === l.productId)?.cost ?? l.cost])) : undefined,
   };
-  const moves: Movement[] = trade.lines.map((l) => ({
+  const moves: Movement[] = trade.lines.map((l, index) => ({
     id: uid(),
     createdAt: trade.createdAt,
     productId: l.productId,
     qty: l.qty * (kind === "Sale" ? -1 : 1),
+    unitCost: kind === "Purchase" ? purchaseLineUnitCost(trade, index) : l.cost,
     date: t.date,
     type: kind,
     reference: trade.number,
@@ -1030,6 +1096,7 @@ export function recordReturn(s: Store, r: ReturnRecord): Store {
         createdAt: entry.createdAt,
         productId: r.productId,
         qty: r.qty * direction,
+        unitCost: cost,
         date: r.date,
         type: r.kind,
         reference: r.tradeId

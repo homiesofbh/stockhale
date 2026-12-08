@@ -1,7 +1,7 @@
 import "./env";
 import { runReadOnlyTransaction, queryMany } from "@/lib/dal/db-helpers";
 import { loadWorkspaceStore, type WorkspaceRow } from "@/lib/dal/workspace.repository";
-import { auditReportTables } from "@/lib/stockwell/report-audit";
+import { reconcileWorkspace } from "@/lib/stockwell/reconciliation";
 
 async function main() {
   const through = new Intl.DateTimeFormat("en-CA", {
@@ -18,8 +18,8 @@ async function main() {
     let index = 0;
     for (const row of workspaces) {
       const store = await loadWorkspaceStore(row as WorkspaceRow);
-      const result = auditReportTables(store, through);
-      console.log(JSON.stringify({ workspace: ++index, revision: row.revision, through, ...result }));
+      const result = reconcileWorkspace(store, through);
+      console.log(JSON.stringify({ workspace: ++index, revision: row.revision, ...result }));
       if (result.issues.length) process.exitCode = 1;
     }
     console.log(JSON.stringify({ status: process.exitCode ? "issues" : "passed", workspaces: workspaces.length, through }));

@@ -16,6 +16,8 @@ import {
   returned,
   round,
   roundQty,
+  stockMovementUnitCost,
+  inventoryValue,
   stock,
   subtotal,
   total,
@@ -33,7 +35,7 @@ export type ReportData = { columns: string[]; rows: unknown[][]; productIds?: (s
 export const reportNames = [
   "Cash-in-hand report", "Bank-balance report", "Cash Flow / Fund Movement Report",
   "Unposted bills", "Billing report", "Sales report", "Cash-sale report", "Credit-sale report",
-  "Purchase report", "Inventory report", "Damage report",
+  "Purchase report", "Inventory report", "Damage report", "Product & inventory report",
   "Stock movement report", "Stock aging report", "Daily cash sheet", "Expense report",
   "Payment report", "Customer business report", "Customer ledger", "Supplier ledger",
   "Receivables report", "Payables report", "Partner capital report", "Account aging report",
@@ -170,6 +172,58 @@ export function createReportData(
       }),
     };
   }
+  if (report === "Product & inventory report") {
+    const through = to || today();
+    const postedPurchases = asOf.purchases.filter(trade => isPosted(trade) && trade.date <= through)
+      .slice().sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt || 0) - (b.createdAt || 0));
+    const periodPurchases = postedPurchases.filter(trade => inRange(trade.date));
+    const sales = asOf.invoices.filter(trade => isPosted(trade) && trade.date <= through && inRange(trade.date));
+    const salesReturns = asOf.returns.filter(entry => entry.kind === "Sales return" && inRange(entry.date));
+    const products = s.products.filter(product => (!reportProduct || product.id === reportProduct) && matches(product.name, product.sku, product.category));
+    const items = products.map(product => {
+      const purchaseLines = periodPurchases.flatMap(trade => trade.lines.filter(line => line.productId === product.id).map(line => ({ line, trade })));
+      let quantity = 0, revenue = 0, cost = 0;
+      for (const trade of sales) {
+        const netLines = trade.lines.map(line => Math.max(0, line.qty * line.price - (line.discount || 0)));
+        const netSubtotal = netLines.reduce((sum, amount) => sum + amount, 0);
+        const matchingLines = trade.lines.map((line, index) => ({ line, index })).filter(({ line }) => line.productId === product.id);
+        for (const { line, index } of matchingLines) {
+          quantity += line.qty;
+          revenue += netLines[index] - (netSubtotal ? trade.discount * netLines[index] / netSubtotal : 0);
+        }
+        const movementRows = s.movements.filter(movement => movement.type === "Sale" && movement.reference === trade.number && movement.productId === product.id && movement.date <= through && inRange(movement.date));
+        cost += movementRows.length
+          ? movementRows.reduce((sum, movement) => sum + Math.abs(movement.qty) * stockMovementUnitCost(s, movement), 0)
+          : matchingLines.reduce((sum, item) => sum + item.line.qty * item.line.cost, 0);
+      }
+      for (const entry of salesReturns.filter(item => item.productId === product.id)) {
+        quantity -= entry.qty;
+        const tax = s.invoices.find(trade => trade.id === entry.tradeId)?.tax || 0;
+        revenue -= entry.amount / (1 + tax / 100);
+        cost -= entry.qty * entry.cost;
+      }
+      const qtySold = roundQty(quantity);
+      const salesAmount = round(revenue);
+      const cogs = round(cost);
+      const grossProfit = round(salesAmount - cogs);
+      const margin = salesAmount ? round(grossProfit / salesAmount * 100) : 0;
+      const weightedCost = (trade: Store["purchases"][number] | undefined) => {
+        const lines = trade?.lines.filter(line => line.productId === product.id) || [];
+        const quantity = lines.reduce((sum, line) => sum + line.qty, 0);
+        return quantity ? round(lines.reduce((sum, line) => sum + line.qty * line.price, 0) / quantity) : undefined;
+      };
+      const prior = postedPurchases.filter(trade => !!from && trade.date < from && trade.lines.some(line => line.productId === product.id)).at(-1);
+      const latestPurchase = purchaseLines.at(-1)?.trade;
+      const previousCost = weightedCost(prior);
+      const currentCost = weightedCost(latestPurchase) ?? previousCost;
+      const costChange = previousCost !== undefined && currentCost !== undefined ? round(currentCost - previousCost) : undefined;
+      const trend = latestPurchase && costChange !== undefined ? costChange > 0 ? "More expensive" : costChange < 0 ? "Cheaper" : "No change" : latestPurchase ? "No prior purchase" : "No purchase in period";
+      const row = [product.sku, product.name, stock(s, product.id), product.unit || "piece", previousCost ?? "—", currentCost ?? "—", costChange ?? "—", trend, roundQty(purchaseLines.reduce((sum, entry) => sum + entry.line.qty, 0)), qtySold, salesAmount, cogs, grossProfit, margin, inventoryValue(s, product.id, through)];
+      return { productId: product.id, row };
+    }).filter(item => matches(...item.row));
+    items.sort((a, b) => Number(b.row[9]) - Number(a.row[9]) || String(a.row[1]).localeCompare(String(b.row[1])));
+    return { columns: ["SKU", "Product", "Current stock", "Unit", "Cost before period", "Latest period cost", "Cost change", "Price trend", "Purchased quantity", "Sold quantity", "Sales", "Cost of goods sold", "Gross profit", "Sales margin %", "Current inventory value"], productIds: items.map(item => item.productId), rows: items.map(item => item.row) };
+  }
   if (
     [
       "Billing report",
@@ -221,8 +275,13 @@ export function createReportData(
     };
   }
   if (report === "Payment report") {
-    const rows = s.payments.filter(p => inRange(p.date) && matches(p.date, p.kind, p.method, p.head, p.notes, p.chequeNumber, p.chequeBank)).map(p => [p.date, p.kind, p.amount, p.method, p.chequeStatus || "—", p.notes]);
-    return { columns: ["Date", "Kind", "Amount", "Method", "Cheque status", "Notes"], rows };
+    const entries = [
+      ...s.invoices.filter(trade => isPosted(trade) && trade.paid > 0 && trade.method !== "Cheque" && inRange(trade.date) && matches(trade.date, "Customer", trade.method, trade.number, cName(trade.contactId, false, trade), `Collected at ${trade.number}`)).map(trade => ({ date: trade.date, createdAt: trade.createdAt, number: trade.number, row: [trade.date, "Customer", trade.paid, trade.method, "—", `Collected at ${trade.number}`] })),
+      ...s.purchases.filter(trade => isPosted(trade) && trade.paid > 0 && trade.method !== "Cheque" && inRange(trade.date) && matches(trade.date, "Supplier", trade.method, trade.number, cName(trade.contactId, true, trade), `Paid at ${trade.number}`)).map(trade => ({ date: trade.date, createdAt: trade.createdAt, number: trade.number, row: [trade.date, "Supplier", trade.paid, trade.method, "—", `Paid at ${trade.number}`] })),
+      ...s.payments.filter(payment => inRange(payment.date) && matches(payment.date, payment.kind, payment.method, payment.head, payment.notes, payment.chequeNumber, payment.chequeBank)).map(payment => ({ date: payment.date, createdAt: payment.createdAt, number: payment.id, row: [payment.date, payment.kind, payment.amount, payment.method, payment.chequeStatus || "—", payment.notes] })),
+    ];
+    entries.sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0) || String(b.number || "").localeCompare(String(a.number || ""), undefined, { numeric: true }));
+    return { columns: ["Date", "Kind", "Amount", "Method", "Cheque status", "Notes"], rows: entries.filter(entry => matches(...entry.row)).map(entry => entry.row) };
   }
   if (report === "Partner capital report") {
     const partners = Array.from(new Set((s.partners || []).map(entry => entry.partner))).sort((a, b) => a.localeCompare(b));

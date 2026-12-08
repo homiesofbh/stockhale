@@ -11,6 +11,7 @@ export type CollectionFilters = {
   actor?: string;
   moduleFilter?: string;
   week?: string;
+  head?: string;
   accountId?: string;
   bankOnly?: boolean;
   secondaryFrom?: string;
@@ -46,14 +47,14 @@ export function useServerCollection<T, A = Record<string, number | undefined>>(f
   const [data, setData] = useState<CollectionPage<T, A>>({ records: [], count: 0, page: 1, pageSize: filters.pageSize || 25 });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const { collection, module = "", query = "", secondaryQuery = "", productId = "", productIds = [], productRole = "", contactId = "", postedOnly = false, noContactOnly = false, unpaidOnly = false, tradeId = "", forwardableOnly = false, actor = "", moduleFilter = "", week = "", accountId = "", bankOnly = false, secondaryFrom = "", secondaryTo = "", from = "", to = "", category = "All", status = "All", paymentMethod = "All", snapshotDate = "", sortBy = "", sortDirection = "asc", pageSize = 25, enabled = true } = filters;
+  const { collection, module = "", query = "", secondaryQuery = "", productId = "", productIds = [], productRole = "", contactId = "", postedOnly = false, noContactOnly = false, unpaidOnly = false, tradeId = "", forwardableOnly = false, actor = "", moduleFilter = "", week = "", head = "", accountId = "", bankOnly = false, secondaryFrom = "", secondaryTo = "", from = "", to = "", category = "All", status = "All", paymentMethod = "All", snapshotDate = "", sortBy = "", sortDirection = "asc", pageSize = 25, enabled = true } = filters;
   const productIdsKey = productIds.join(",");
-  useEffect(() => { setPage(1); }, [collection, module, query, secondaryQuery, productId, productIdsKey, productRole, contactId, postedOnly, noContactOnly, unpaidOnly, tradeId, forwardableOnly, actor, moduleFilter, week, accountId, bankOnly, secondaryFrom, secondaryTo, from, to, category, status, paymentMethod, snapshotDate, sortBy, sortDirection, pageSize]);
+  useEffect(() => { setPage(1); }, [collection, module, query, secondaryQuery, productId, productIdsKey, productRole, contactId, postedOnly, noContactOnly, unpaidOnly, tradeId, forwardableOnly, actor, moduleFilter, week, head, accountId, bankOnly, secondaryFrom, secondaryTo, from, to, category, status, paymentMethod, snapshotDate, sortBy, sortDirection, pageSize]);
   useEffect(() => {
     if (!enabled) { setLoading(false); setError(""); return; }
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
-      const params = new URLSearchParams({ collection, module, q: query, q2: secondaryQuery, productId, productIds: productIdsKey, productRole, contactId, postedOnly: postedOnly ? "1" : "0", noContactOnly: noContactOnly ? "1" : "0", unpaidOnly: unpaidOnly ? "1" : "0", tradeId, forwardableOnly: forwardableOnly ? "1" : "0", actor, moduleFilter, week, accountId, bankOnly: bankOnly ? "1" : "0", from2: secondaryFrom, to2: secondaryTo, from, to, category, status, paymentMethod, snapshotDate, sortBy, sortDirection, page: String(page), pageSize: String(pageSize) });
+      const params = new URLSearchParams({ collection, module, q: query, q2: secondaryQuery, productId, productIds: productIdsKey, productRole, contactId, postedOnly: postedOnly ? "1" : "0", noContactOnly: noContactOnly ? "1" : "0", unpaidOnly: unpaidOnly ? "1" : "0", tradeId, forwardableOnly: forwardableOnly ? "1" : "0", actor, moduleFilter, week, head, accountId, bankOnly: bankOnly ? "1" : "0", from2: secondaryFrom, to2: secondaryTo, from, to, category, status, paymentMethod, snapshotDate, sortBy, sortDirection, page: String(page), pageSize: String(pageSize) });
       setLoading(true);
       try {
         const response = await fetch(`/api/workspace?${params}`, { cache: "no-store", signal: controller.signal });
@@ -68,6 +69,6 @@ export function useServerCollection<T, A = Record<string, number | undefined>>(f
       }
     }, 120);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [collection, module, query, secondaryQuery, productId, productIdsKey, productRole, contactId, postedOnly, noContactOnly, unpaidOnly, tradeId, forwardableOnly, actor, moduleFilter, week, accountId, bankOnly, secondaryFrom, secondaryTo, from, to, category, status, paymentMethod, snapshotDate, sortBy, sortDirection, page, pageSize, enabled]);
+  }, [collection, module, query, secondaryQuery, productId, productIdsKey, productRole, contactId, postedOnly, noContactOnly, unpaidOnly, tradeId, forwardableOnly, actor, moduleFilter, week, head, accountId, bankOnly, secondaryFrom, secondaryTo, from, to, category, status, paymentMethod, snapshotDate, sortBy, sortDirection, page, pageSize, enabled]);
   return { ...data, loading, error, setPage, pageCount: Math.max(1, Math.ceil(data.count / data.pageSize)) };
 }

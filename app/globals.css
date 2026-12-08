@@ -9716,3 +9716,24 @@ body::-webkit-scrollbar,
 .product-picker-search .product-search-result > small { flex-shrink: 0; text-align: right; }
 @media (max-width: 900px) { .product-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .product-filter-grid { gap: 12px 10px; } .product-picker-search .product-search-result { gap: 10px; padding: 10px; } }
+.stockhale-trade-values { position: relative; }
+.stockhale-trade-values-trigger { text-decoration: underline dotted; text-underline-offset: 3px; }
+.stockhale-trade-values-popover {
+  position: fixed;
+  inset: auto;
+  max-width: min(420px, calc(100vw - 16px));
+  max-height: min(360px, calc(100vh - 16px));
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--border, #d8dce2);
+  border-radius: 10px;
+  background: var(--surface, #fff);
+  color: var(--text, #25212d);
+  box-shadow: 0 12px 32px rgb(20 25 35 / 18%);
+  z-index: 1000;
+}
+.stockhale-trade-values-popover table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.stockhale-trade-values-popover th,
+.stockhale-trade-values-popover td { padding: 7px 9px; border-bottom: 1px solid var(--border, #d8dce2); text-align: left; }
+.stockhale-trade-values-popover th:last-child,
+.stockhale-trade-values-popover td:last-child { text-align: right; }

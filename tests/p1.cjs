@@ -157,6 +157,36 @@ test('damage report filters damaged stock, exposes saved cost values, and keeps 
  assert.deepEqual(filtered.productIds, ['p']);
  assert.equal(filtered.rows.length, 1);
 });
+test('product and inventory report includes period sales, purchase quantities, historical costs, and stock value', () => {
+ let s = fixture();
+ s = m.recordTrade(s, 'Purchase', bill({ id: 'report-purchase-old', number: 'PUR-OLD', date: before, contactId: 'supplier', lines: [{ productId: 'p', qty: 4, price: 6, cost: 6 }], paid: 0, method: 'Cash' }));
+ s = m.recordTrade(s, 'Purchase', bill({ id: 'report-purchase-new', number: 'PUR-NEW', date: yesterday, contactId: 'supplier', lines: [{ productId: 'p', qty: 3, price: 8, cost: 8 }], paid: 0, method: 'Cash' }));
+ s = m.recordTrade(s, 'Sale', bill({ id: 'report-sale', number: 'INV-REPORT', date: day, lines: [{ productId: 'p', qty: 2, price: 12, cost: 7 }], paid: 24 }));
+ const report = r.createReportData(s, opts('Product & inventory report', day, yesterday));
+ assert.deepEqual(report.productIds, ['p']);
+ assert.equal(report.rows[0][8], 3);
+ assert.equal(report.rows[0][9], 2);
+ assert.equal(report.rows[0][10], 24);
+ assert.equal(report.rows[0][11], 16);
+ assert.equal(report.rows[0][12], 8);
+ assert.equal(report.rows[0][13], 33.33);
+ assert.equal(report.rows[0][14], 132);
+ const allPeriod = r.createReportData(s, opts('Product & inventory report', day));
+ assert.equal(allPeriod.rows[0][8], 7);
+ assert.equal(allPeriod.rows[0][5], 8);
+ assert.equal(allPeriod.rows[0][4], '—');
+ const summary = r.reportPrintSummary('Product & inventory report', report);
+ assert.deepEqual(summary.map(item => item.label), ['Products', 'Units sold', 'Sales', 'Gross profit']);
+ assert.deepEqual(r.paginateReportData(r.sortReportData(report, 'Product', 'asc'), 0, 1).productIds, ['p']);
+});
+test('payment report includes receipts posted with bills and keeps cheque settlement rows single', () => {
+ let s = fixture();
+ s = m.recordTrade(s, 'Sale', bill({ id: 'payment-report-cash', number: 'INV-CASH', date: day, paid: 10 }));
+ s = m.recordTrade(s, 'Sale', bill({ id: 'payment-report-cheque', number: 'INV-CHEQUE', date: day, paid: 5, method: 'Cheque', chequeNumber: '12345', chequeBank: 'Bank', chequeDate: day }));
+ const report = r.createReportData(s, opts('Payment report', day, day));
+ assert.deepEqual(report.rows.map(row => row[5]), ['Collected at INV-CASH', 'Cheque received with bill']);
+ assert.deepEqual(report.rows.map(row => row[2]), [10, 5]);
+});
 test('expense reports filter by selected category', () => {
  const s = { ...fixture(), expenses: [
   { id: 'rent', date: day, category: 'Rent', head: 'Operating expenses', amount: 100, method: 'Cash', notes: '' },

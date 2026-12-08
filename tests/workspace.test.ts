@@ -151,7 +151,7 @@ test("Postgres and Better Auth workspace integration", async (t) => {
         ownerCookie = cookies(res.headers);
         assert.match(ownerCookie, /stockwell\.session_token=/);
         assert.match(res.headers.get("set-cookie")!, /HttpOnly/i);
-        assert.match(res.headers.get("set-cookie")!, /SameSite=Strict/i);
+        assert.match(res.headers.get("set-cookie")!, /SameSite=Lax/i);
         assert.equal(res.headers.get("cache-control"), "no-store");
         owner = (await server.authorize(request(ownerCookie))).user;
         assert.equal((await server.snapshot(owner)).member.role, "owner");
@@ -464,6 +464,7 @@ test("Postgres and Better Auth workspace integration", async (t) => {
       const payments = [
         { id: "balance-high-cash", date: "2026-03-01", kind: "Customer", contactId: "", tradeId: "", amount: 10, method: "Cash", head: "Customer payments", balanceAfter: { cash: 80, bank: 20, bankAccounts: [{ id: bankId, balance: 5 }] } },
         { id: "balance-low-cash", date: "2026-03-02", kind: "Customer", contactId: "", tradeId: "", amount: 20, method: "Cash", head: "Customer payments", balanceAfter: { cash: 10, bank: 90, bankAccounts: [{ id: bankId, balance: 70 }] } },
+        { id: "balance-other-head", date: "2026-02-28", kind: "Customer", contactId: "", tradeId: "", amount: 30, method: "Cash", head: "Other head" },
       ];
       const bankAccounts = [
         { id: "balance-account-high", name: "High balance", type: "Bank", active: true, openingBalance: 80, openingDate: "2026-01-01" },
@@ -501,6 +502,10 @@ test("Postgres and Better Auth workspace integration", async (t) => {
       const cash = await server.workspaceCollection(owner, { collection: "paymentHistory", module: "Payments", from: "2026-03-01", to: "2026-03-31", sortBy: "cashAfter", sortDirection: "asc", page: 1, pageSize: 10 });
       assert.deepEqual((cash.records as any[]).map(item => item.id), ["balance-low-cash", "balance-high-cash"]);
       assert.deepEqual(((cash.records as any[])[0]).balanceAfter, payments[1].balanceAfter);
+      const headFiltered = await server.workspaceCollection(owner, { collection: "financialTransactions", module: "Accounts Heads", from: "2026-03-01", to: "2026-03-31", head: "Customer payments", page: 1, pageSize: 1 });
+      assert.equal(headFiltered.count, 1);
+      assert.equal((headFiltered.records as any[]).length, 1);
+      assert.ok((headFiltered.records as any[]).every(item => item.head === "Customer payments"));
       const bank = await server.workspaceCollection(owner, { collection: "paymentHistory", module: "Payments", from: "2026-03-01", to: "2026-03-31", sortBy: "bankAfter", sortDirection: "asc", page: 1, pageSize: 10 });
       assert.deepEqual((bank.records as any[]).map(item => item.id), ["balance-high-cash", "balance-low-cash"]);
       const account = await server.workspaceCollection(owner, { collection: "paymentHistory", module: "Payments", from: "2026-03-01", to: "2026-03-31", sortBy: `accountAfter:${bankId}`, sortDirection: "asc", page: 1, pageSize: 10 });
