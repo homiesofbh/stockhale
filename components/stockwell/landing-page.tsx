@@ -23,10 +23,16 @@ import { MarketingFooter } from "./marketing-footer";
 import { PricingSection } from "./pricing-section";
 import { TestimonialSection } from "./testimonials";
 
-export function MarketingFrame({ children }: { children: React.ReactNode }) {
+export function MarketingFrame({
+  children,
+  isAuthenticated = false,
+}: {
+  children: React.ReactNode;
+  isAuthenticated?: boolean;
+}) {
   return (
     <div className="marketing-shell">
-      <MarketingHeader />
+      <MarketingHeader isAuthenticated={isAuthenticated} />
       {children}
       <MarketingFooter />
     </div>
@@ -173,9 +179,15 @@ function Hero() {
   );
 }
 
-export function LandingPage({ country = "US" }: { country?: string }) {
+export function LandingPage({
+  country = "US",
+  isAuthenticated = false,
+}: {
+  country?: string;
+  isAuthenticated?: boolean;
+}) {
   return (
-    <MarketingFrame>
+    <MarketingFrame isAuthenticated={isAuthenticated}>
       <main>
         <Hero />
         <section className="ticker" aria-label="StockHale capabilities">

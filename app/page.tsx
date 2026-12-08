@@ -1,5 +1,6 @@
 import { LandingPage } from "@/components/stockwell/landing-page";
 import { createSeoMetadata } from "@/lib/seo/metadata";
+import { getServerSession } from "@/services/auth.service";
 import { headers } from "next/headers";
 import {
   PageStructuredData,
@@ -18,11 +19,14 @@ export const metadata = createSeoMetadata(seo);
 export default async function Page() {
   const h = await headers();
   const country = (h.get("cf-ipcountry") || h.get("x-vercel-ip-country") || "US").toUpperCase();
+  const isAuthenticated = await getServerSession()
+    .then((session) => Boolean(session))
+    .catch(() => false);
   return (
     <>
       <PageStructuredData {...seo} />
       <SoftwareApplicationStructuredData description={seo.description} />
-      <LandingPage country={country} />
+      <LandingPage country={country} isAuthenticated={isAuthenticated} />
     </>
   );
 }

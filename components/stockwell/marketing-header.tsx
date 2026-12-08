@@ -5,7 +5,11 @@ import { ArrowUpRight, Menu, X } from "lucide-react";
 import { useState } from "react";
 import { ROUTES } from "@/lib/config/routes";
 
-export function MarketingHeader() {
+export function MarketingHeader({
+  isAuthenticated = false,
+}: {
+  isAuthenticated?: boolean;
+}) {
   const [menuOpen, setMenuOpen] = useState(false);
 
   return (
@@ -24,10 +28,18 @@ export function MarketingHeader() {
         <Link href={ROUTES.contactUs}>Contact</Link>
       </nav>
       <div className="marketing-header-actions">
-        <Link className="marketing-login" href={ROUTES.signIn}>Log in</Link>
-        <Link className="marketing-cta small" href={ROUTES.signUp}>
-          Get started <ArrowUpRight size={15} />
-        </Link>
+        {isAuthenticated ? (
+          <Link className="marketing-cta small" href={ROUTES.workspace}>
+            Dashboard <ArrowUpRight size={15} />
+          </Link>
+        ) : (
+          <>
+            <Link className="marketing-login" href={ROUTES.signIn}>Log in</Link>
+            <Link className="marketing-cta small" href={ROUTES.signUp}>
+              Get started <ArrowUpRight size={15} />
+            </Link>
+          </>
+        )}
       </div>
       <button
         className="marketing-menu"
@@ -52,10 +64,18 @@ export function MarketingHeader() {
           <Link onClick={() => setMenuOpen(false)} href={ROUTES.guides}>Guides</Link>
           <Link onClick={() => setMenuOpen(false)} href={ROUTES.aboutUs}>Our story</Link>
           <Link onClick={() => setMenuOpen(false)} href={ROUTES.contactUs}>Contact</Link>
-          <Link onClick={() => setMenuOpen(false)} href={ROUTES.signIn}>Log in</Link>
-          <Link onClick={() => setMenuOpen(false)} href={ROUTES.signUp}>
-            Get started <ArrowUpRight size={15} />
-          </Link>
+          {isAuthenticated ? (
+            <Link onClick={() => setMenuOpen(false)} href={ROUTES.workspace}>
+              Dashboard <ArrowUpRight size={15} />
+            </Link>
+          ) : (
+            <>
+              <Link onClick={() => setMenuOpen(false)} href={ROUTES.signIn}>Log in</Link>
+              <Link onClick={() => setMenuOpen(false)} href={ROUTES.signUp}>
+                Get started <ArrowUpRight size={15} />
+              </Link>
+            </>
+          )}
         </nav>
       )}
     </header>
