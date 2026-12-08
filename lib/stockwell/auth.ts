@@ -73,7 +73,10 @@ function createAuth(database: BetterAuthOptions["database"], allowTeamSignup = f
     verification: { modelName: "auth_verifications" },
     session: {
       modelName: "auth_sessions",
-      expiresIn: 7 * 86400,
+      // 400 days is the browser maximum for persistent cookies (RFC 6265bis).
+      // Combined with updateAge (24h), active sessions roll forward indefinitely
+      // until the user explicitly signs out or clears browser cookies/cache.
+      expiresIn: 400 * 86400,
       updateAge: 86400,
       cookieCache: { enabled: false },
     },

@@ -148,7 +148,7 @@ export async function authenticate(
     const auth = getAuth(client, body.action === "team-signup");
     if (body.action !== "signup" && body.action !== "team-signup") {
       const result = await auth.api.signInEmail({
-        body: { email: mail, password },
+        body: { email: mail, password, rememberMe: true },
         headers: request.headers,
         returnHeaders: true,
       });
