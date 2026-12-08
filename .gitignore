@@ -377,6 +377,11 @@ __marimo__/
 # Application account model (the generic Python lib rule above is unrelated).
 !lib/
 lib/*
+!lib/config/
+!lib/dal/
+!lib/dto/
+!lib/validation/
+!lib/errors.ts
 !lib/stockwell/
 lib/stockwell/*
 !lib/stockwell/accounts.ts
