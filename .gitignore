@@ -398,6 +398,7 @@ lib/stockwell/*
 !lib/stockwell/workspace-request.ts
 !lib/stockwell/use-server-collection.ts
 !lib/stockwell/reconciliation.ts
+!lib/stockwell/report-audit.ts
 
 # Public SEO source and the downloadable stocktake template.
 !lib/seo/
