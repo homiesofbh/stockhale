@@ -2,15 +2,27 @@
 
 import Link from "next/link";
 import { ArrowUpRight, Menu, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ROUTES } from "@/lib/config/routes";
 
 export function MarketingHeader({
-  isAuthenticated = false,
+  isAuthenticated,
 }: {
   isAuthenticated?: boolean;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [clientAuthenticated, setClientAuthenticated] = useState(false);
+
+  useEffect(() => {
+    if (isAuthenticated !== undefined) return;
+    try {
+      setClientAuthenticated(Boolean(localStorage.getItem("stockhale.active")));
+    } catch {
+      setClientAuthenticated(false);
+    }
+  }, [isAuthenticated]);
+
+  const loggedIn = isAuthenticated ?? clientAuthenticated;
 
   return (
     <header className="marketing-header">
@@ -28,7 +40,7 @@ export function MarketingHeader({
         <Link href={ROUTES.contactUs}>Contact</Link>
       </nav>
       <div className="marketing-header-actions">
-        {isAuthenticated ? (
+        {loggedIn ? (
           <Link className="marketing-cta small" href={ROUTES.workspace}>
             Dashboard <ArrowUpRight size={15} />
           </Link>
@@ -64,7 +76,7 @@ export function MarketingHeader({
           <Link onClick={() => setMenuOpen(false)} href={ROUTES.guides}>Guides</Link>
           <Link onClick={() => setMenuOpen(false)} href={ROUTES.aboutUs}>Our story</Link>
           <Link onClick={() => setMenuOpen(false)} href={ROUTES.contactUs}>Contact</Link>
-          {isAuthenticated ? (
+          {loggedIn ? (
             <Link onClick={() => setMenuOpen(false)} href={ROUTES.workspace}>
               Dashboard <ArrowUpRight size={15} />
             </Link>

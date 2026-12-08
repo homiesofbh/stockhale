@@ -25,7 +25,7 @@ import { TestimonialSection } from "./testimonials";
 
 export function MarketingFrame({
   children,
-  isAuthenticated = false,
+  isAuthenticated,
 }: {
   children: React.ReactNode;
   isAuthenticated?: boolean;
